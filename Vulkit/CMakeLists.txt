@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.29)
+project(VulKit LANGUAGES CXX)
+find_package(Vulkan 1.4.335 REQUIRED)
+find_package(glfw3 CONFIG REQUIRED)
+find_package(glm CONFIG REQUIRED)
+add_executable(VulKit main.cpp)
+target_compile_features(VulKit PRIVATE cxx_std_20)
+target_link_libraries(VulKit PRIVATE Vulkan::Vulkan glfw glm::glm)
