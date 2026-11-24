@@ -428,3 +428,4 @@ FodyWeavers.xsd
 # Local tutorial dependencies and CMake output
 vcpkg_installed/
 /build/
+*.spv
