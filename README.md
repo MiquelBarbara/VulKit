@@ -5,7 +5,7 @@ Start with the [Khronos development environment chapter](https://docs.vulkan.org
 ## Run in Visual Studio
 
 1. Install Visual Studio with the v145 C++ desktop toolset, Windows SDK and vcpkg, plus LunarG Vulkan SDK 1.4.335 or newer. Restart Visual Studio after installing the SDK so it picks up `VULKAN_SDK`.
-2. On a fresh machine, run `vcpkg integrate install` from a Visual Studio Developer PowerShell.
+2. The project loads the vcpkg integration bundled with Visual Studio and uses `Vulkit/vcpkg_installed`. If you use a standalone vcpkg installation, set the MSBuild `VcpkgRoot` property to its location.
 3. Open `Vulkit/Vulkit.slnx`, select **Debug | x64**, and press **Ctrl+F5**. The first build restores GLFW, GLM, stb and tinyobjloader. The console prints the number of available Vulkan instance extensions. Close the window to exit.
 
 ## Build with CMake
