@@ -380,14 +380,6 @@ private:
         vk::PipelineColorBlendAttachmentState colorBlendAttachment{ .blendEnable = vk::False,
                                                                     .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA };
 
-        vk::PipelineColorBlendAttachmentState colorBlendAttachment{ .blendEnable = vk::True,
-                                                                    .srcColorBlendFactor = vk::BlendFactor::eSrcAlpha,
-                                                                    .dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
-                                                                    .colorBlendOp = vk::BlendOp::eAdd,
-                                                                    .srcAlphaBlendFactor = vk::BlendFactor::eOne,
-                                                                    .dstAlphaBlendFactor = vk::BlendFactor::eZero,
-                                                                    .alphaBlendOp = vk::BlendOp::eAdd,
-                                                                    .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA };
 
         vk::PipelineColorBlendStateCreateInfo colorBlending{.logicOpEnable = vk::False, .logicOp = vk::LogicOp::eCopy, .attachmentCount = 1, .pAttachments = &colorBlendAttachment };
 
@@ -411,6 +403,8 @@ private:
                  .layout = pipelineLayout,
                  .renderPass = nullptr},
         {.colorAttachmentCount = 1, .pColorAttachmentFormats = &swapChainSurfaceFormat.format} };
+
+        graphicsPipeline = vk::raii::Pipeline(device, nullptr, pipelineCreateInfoChain.get<vk::GraphicsPipelineCreateInfo>());
 
     }
 
@@ -457,6 +451,7 @@ private:
     std::vector<vk::raii::ImageView> swapChainImageViews;
 
     vk::raii::PipelineLayout pipelineLayout = nullptr;
+    vk::raii::Pipeline graphicsPipeline = nullptr;
 };
 
 int main()
