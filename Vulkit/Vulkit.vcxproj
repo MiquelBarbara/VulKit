@@ -162,11 +162,16 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="VulkanDevice.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="compile.bat" />
     <None Include="compile.sh" />
     <None Include="shader.slang" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="VulkanCommon.h" />
+    <ClInclude Include="VulkanDevice.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

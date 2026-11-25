@@ -18,6 +18,9 @@
     <ClCompile Include="main.cpp">
       <Filter>Archivos de origen</Filter>
     </ClCompile>
+    <ClCompile Include="VulkanDevice.cpp">
+      <Filter>Archivos de origen</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="shader.slang" />
@@ -25,5 +28,13 @@
       <Filter>Archivos de origen</Filter>
     </None>
     <None Include="compile.sh" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="VulkanDevice.h">
+      <Filter>Archivos de origen</Filter>
+    </ClInclude>
+    <ClInclude Include="VulkanCommon.h">
+      <Filter>Archivos de origen</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>
