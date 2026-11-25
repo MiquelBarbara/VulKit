@@ -503,6 +503,13 @@ private:
         commandBuffer.end();
     }
 
+	void createSyncObjects()
+	{
+        presentCompleteSemaphore = vk::raii::Semaphore(device, vk::SemaphoreCreateInfo());
+        renderFinishedSemaphore = vk::raii::Semaphore(device, vk::SemaphoreCreateInfo());
+        drawFence = vk::raii::Fence(device, { .flags = vk::FenceCreateFlagBits::eSignaled });
+	}
+
     void initVulkan() {
         createInstance();
         setupDebugMessenger();
@@ -514,11 +521,44 @@ private:
         createGraphicsPipeline();
         createCommandPool();
         createCommandBuffer();
+        createSyncObjects();
+    }
+
+    void drawFrame()
+    {
+        auto fenceResult = device.waitForFences(*drawFence, vk::True, UINT64_MAX);
+        if (fenceResult != vk::Result::eSuccess)
+        {
+            throw std::runtime_error("failed to wait for fence!");
+        }
+        device.resetFences(*drawFence);
+        auto [result, imageIndex] = swapChain.acquireNextImage(UINT64_MAX, *presentCompleteSemaphore, nullptr);
+        queue.waitIdle();
+        recordCommandBuffer(imageIndex);
+
+        vk::PipelineStageFlags waitDestinationStageMask(vk::PipelineStageFlagBits::eColorAttachmentOutput);
+        const vk::SubmitInfo   submitInfo{ .waitSemaphoreCount = 1,
+                                          .pWaitSemaphores = &*presentCompleteSemaphore,
+                                          .pWaitDstStageMask = &waitDestinationStageMask,
+                                          .commandBufferCount = 1,
+                                          .pCommandBuffers = &*commandBuffer,
+                                          .signalSemaphoreCount = 1,
+                                          .pSignalSemaphores = &*renderFinishedSemaphore };
+        queue.submit(submitInfo, *drawFence);
+
+        const vk::PresentInfoKHR presentInfoKHR{.waitSemaphoreCount = 1,
+                                                .pWaitSemaphores = &*renderFinishedSemaphore,
+                                                .swapchainCount = 1,
+                                                .pSwapchains = &*swapChain,
+                                                .pImageIndices = &imageIndex };
+
+        queue.presentKHR(presentInfoKHR);
     }
 
     void mainLoop() {
         while (!glfwWindowShouldClose(m_window)) {
             glfwPollEvents();
+            drawFrame();
         }
     }
 
@@ -555,6 +595,10 @@ private:
 	uint32_t queueIndex = ~0;
 
     vk::raii::CommandBuffer commandBuffer = nullptr;
+
+    vk::raii::Semaphore presentCompleteSemaphore = nullptr;
+    vk::raii::Semaphore renderFinishedSemaphore = nullptr;
+    vk::raii::Fence     drawFence = nullptr;
 };
 
 int main()
