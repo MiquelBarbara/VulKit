@@ -1,4 +1,5 @@
 #define VULKAN_HPP_NO_STRUCT_CONSTRUCTORS
+#define VULKAN_HPP_HANDLE_ERROR_OUT_OF_DATE_AS_SUCCESS
 #include <vulkan/vulkan.hpp>
 
 #if defined(__INTELLISENSE__) || !defined(USE_CPP20_MODULES)
@@ -83,6 +84,8 @@ static std::vector<char> readFile(const std::string& filename) {
     return buffer;
 }
 
+
+
 class HelloTriangleApplication {
 
 public:
@@ -94,11 +97,21 @@ public:
     }
 
 private:
+
+    static void framebufferResizeCallback(GLFWwindow* window, int width, int height)
+    {
+        auto app = reinterpret_cast<HelloTriangleApplication*>(glfwGetWindowUserPointer(window));
+        app->framebufferResized = true;
+    }
+
 	void initWindow() {
 		glfwInit();
-		glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-		glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
-		m_window = glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", nullptr, nullptr);
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+
+        m_window = glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", nullptr, nullptr);
+        glfwSetWindowUserPointer(m_window, this);
+        glfwSetFramebufferSizeCallback(m_window, framebufferResizeCallback);
 	}
 
     void createInstance()
@@ -544,9 +557,22 @@ private:
         {
             throw std::runtime_error("failed to wait for fence!");
         }
-        device.resetFences(*inFlightFences[frameIndex]);
 
         auto [result, imageIndex] = swapChain.acquireNextImage(UINT64_MAX, *presentCompleteSemaphores[frameIndex], nullptr);
+
+        if (result == vk::Result::eErrorOutOfDateKHR)
+        {
+            recreateSwapChain();
+            return;
+        }
+        if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR)
+        {
+            assert(result == vk::Result::eTimeout || result == vk::Result::eNotReady);
+            throw std::runtime_error("failed to acquire swap chain image!");
+        }
+
+        // Only reset the fence if we are submitting work
+        device.resetFences(*inFlightFences[frameIndex]);
 
         commandBuffers[frameIndex].reset();
         recordCommandBuffer(imageIndex);
@@ -563,13 +589,46 @@ private:
 
         frameIndex = (frameIndex + 1) % MAX_FRAMES_IN_FLIGHT;
 
-        const vk::PresentInfoKHR presentInfoKHR{ .waitSemaphoreCount = 1,
-                                                 .pWaitSemaphores = &*renderFinishedSemaphores[imageIndex],
-                                                 .swapchainCount = 1,
-                                                 .pSwapchains = &*swapChain,
-                                                 .pImageIndices = &imageIndex };
+        const vk::PresentInfoKHR presentInfoKHR{.waitSemaphoreCount = 1,
+                                                .pWaitSemaphores = &*renderFinishedSemaphores[imageIndex],
+                                                .swapchainCount = 1,
+                                                .pSwapchains = &*swapChain,
+                                                .pImageIndices = &imageIndex };
+        result = queue.presentKHR(presentInfoKHR);
+        if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR || framebufferResized)
+        {
+            framebufferResized = false;
+            recreateSwapChain();
+        }
+        else
+        {
+            // There are no other success codes than eSuccess; on any error code, presentKHR already threw an exception.
+            assert(result == vk::Result::eSuccess);
+        }
+    }
 
-        queue.presentKHR(presentInfoKHR);
+    void cleanupSwapChain()
+    {
+        swapChainImageViews.clear();
+        swapChain = nullptr;
+    }
+
+    void recreateSwapChain()
+    {
+        int width = 0, height = 0;
+        glfwGetFramebufferSize(m_window, &width, &height);
+        while ((width == 0 || height == 0) && !glfwWindowShouldClose(m_window)) {
+            glfwGetFramebufferSize(m_window, &width, &height);
+            glfwWaitEvents();
+        }
+        if (glfwWindowShouldClose(m_window)) {
+            return;
+        }
+
+        device.waitIdle();
+        cleanupSwapChain();
+        createSwapChain();
+        createImageViews();
     }
 
     void mainLoop() {
@@ -581,6 +640,8 @@ private:
     }
 
     void cleanup() {
+        cleanupSwapChain();
+
         glfwDestroyWindow(m_window);
 
         glfwTerminate();
@@ -618,6 +679,8 @@ private:
     std::vector<vk::raii::Semaphore> renderFinishedSemaphores;
     std::vector<vk::raii::Fence> inFlightFences;
     uint32_t frameIndex = 0;
+
+    bool framebufferResized = false;
 };
 
 int main()
