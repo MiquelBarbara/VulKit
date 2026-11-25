@@ -26,6 +26,8 @@ import vulkan_hpp;
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
+constexpr int MAX_FRAMES_IN_FLIGHT = 2;
+
 constexpr uint32_t WIDTH = 800;
 constexpr uint32_t HEIGHT = 600;
 
@@ -413,10 +415,10 @@ private:
         commandPool = vk::raii::CommandPool(device, poolInfo);
     }
 
-    void createCommandBuffer()
+    void createCommandBuffers()
     {
-        vk::CommandBufferAllocateInfo allocInfo{ .commandPool = commandPool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = 1 };
-        commandBuffer = std::move(vk::raii::CommandBuffers(device, allocInfo).front());
+        vk::CommandBufferAllocateInfo allocInfo{ .commandPool = commandPool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = MAX_FRAMES_IN_FLIGHT };
+        commandBuffers = vk::raii::CommandBuffers(device, allocInfo);
     }
 
     void transition_image_layout(
@@ -448,11 +450,14 @@ private:
             .dependencyFlags = {},
             .imageMemoryBarrierCount = 1,
             .pImageMemoryBarriers = &barrier };
+
+        auto& commandBuffer = commandBuffers[frameIndex];
         commandBuffer.pipelineBarrier2(dependency_info);
     }
 
     void recordCommandBuffer(uint32_t imageIndex)
     {
+        auto& commandBuffer = commandBuffers[frameIndex];
         commandBuffer.begin({});
 
         // Before starting rendering, transition the swapchain image to vk::ImageLayout::eColorAttachmentOptimal
@@ -503,12 +508,21 @@ private:
         commandBuffer.end();
     }
 
-	void createSyncObjects()
-	{
-        presentCompleteSemaphore = vk::raii::Semaphore(device, vk::SemaphoreCreateInfo());
-        renderFinishedSemaphore = vk::raii::Semaphore(device, vk::SemaphoreCreateInfo());
-        drawFence = vk::raii::Fence(device, { .flags = vk::FenceCreateFlagBits::eSignaled });
-	}
+    void createSyncObjects()
+    {
+        assert(presentCompleteSemaphores.empty() && renderFinishedSemaphores.empty() && inFlightFences.empty());
+
+        for (size_t i = 0; i < swapChainImages.size(); i++)
+        {
+            renderFinishedSemaphores.emplace_back(device, vk::SemaphoreCreateInfo());
+        }
+
+        for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+        {
+            presentCompleteSemaphores.emplace_back(device, vk::SemaphoreCreateInfo());
+            inFlightFences.emplace_back(device, vk::FenceCreateInfo{ .flags = vk::FenceCreateFlagBits::eSignaled });
+        }
+    }
 
     void initVulkan() {
         createInstance();
@@ -520,37 +534,40 @@ private:
         createImageViews();
         createGraphicsPipeline();
         createCommandPool();
-        createCommandBuffer();
+        createCommandBuffers();
         createSyncObjects();
     }
 
-    void drawFrame()
-    {
-        auto fenceResult = device.waitForFences(*drawFence, vk::True, UINT64_MAX);
+    void drawFrame() {
+        auto fenceResult = device.waitForFences(*inFlightFences[frameIndex], vk::True, UINT64_MAX);
         if (fenceResult != vk::Result::eSuccess)
         {
             throw std::runtime_error("failed to wait for fence!");
         }
-        device.resetFences(*drawFence);
-        auto [result, imageIndex] = swapChain.acquireNextImage(UINT64_MAX, *presentCompleteSemaphore, nullptr);
-        queue.waitIdle();
+        device.resetFences(*inFlightFences[frameIndex]);
+
+        auto [result, imageIndex] = swapChain.acquireNextImage(UINT64_MAX, *presentCompleteSemaphores[frameIndex], nullptr);
+
+        commandBuffers[frameIndex].reset();
         recordCommandBuffer(imageIndex);
 
         vk::PipelineStageFlags waitDestinationStageMask(vk::PipelineStageFlagBits::eColorAttachmentOutput);
         const vk::SubmitInfo   submitInfo{ .waitSemaphoreCount = 1,
-                                          .pWaitSemaphores = &*presentCompleteSemaphore,
+                                          .pWaitSemaphores = &*presentCompleteSemaphores[frameIndex],
                                           .pWaitDstStageMask = &waitDestinationStageMask,
                                           .commandBufferCount = 1,
-                                          .pCommandBuffers = &*commandBuffer,
+                                          .pCommandBuffers = &*commandBuffers[frameIndex],
                                           .signalSemaphoreCount = 1,
-                                          .pSignalSemaphores = &*renderFinishedSemaphore };
-        queue.submit(submitInfo, *drawFence);
+                                          .pSignalSemaphores = &*renderFinishedSemaphores[imageIndex] };
+        queue.submit(submitInfo, *inFlightFences[frameIndex]);
 
-        const vk::PresentInfoKHR presentInfoKHR{.waitSemaphoreCount = 1,
-                                                .pWaitSemaphores = &*renderFinishedSemaphore,
-                                                .swapchainCount = 1,
-                                                .pSwapchains = &*swapChain,
-                                                .pImageIndices = &imageIndex };
+        frameIndex = (frameIndex + 1) % MAX_FRAMES_IN_FLIGHT;
+
+        const vk::PresentInfoKHR presentInfoKHR{ .waitSemaphoreCount = 1,
+                                                 .pWaitSemaphores = &*renderFinishedSemaphores[imageIndex],
+                                                 .swapchainCount = 1,
+                                                 .pSwapchains = &*swapChain,
+                                                 .pImageIndices = &imageIndex };
 
         queue.presentKHR(presentInfoKHR);
     }
@@ -560,6 +577,7 @@ private:
             glfwPollEvents();
             drawFrame();
         }
+        device.waitIdle();
     }
 
     void cleanup() {
@@ -594,11 +612,12 @@ private:
 
 	uint32_t queueIndex = ~0;
 
-    vk::raii::CommandBuffer commandBuffer = nullptr;
+    std::vector<vk::raii::CommandBuffer> commandBuffers;
 
-    vk::raii::Semaphore presentCompleteSemaphore = nullptr;
-    vk::raii::Semaphore renderFinishedSemaphore = nullptr;
-    vk::raii::Fence     drawFence = nullptr;
+    std::vector<vk::raii::Semaphore> presentCompleteSemaphores;
+    std::vector<vk::raii::Semaphore> renderFinishedSemaphores;
+    std::vector<vk::raii::Fence> inFlightFences;
+    uint32_t frameIndex = 0;
 };
 
 int main()
