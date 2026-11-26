@@ -2,8 +2,6 @@
 #include "VulkanCommon.h"
 #include "Vertex.h"
 
-
-
 class VertexBuffer {
 public:
 
@@ -23,7 +21,7 @@ public:
 
 	VertexBuffer(vk::raii::Device& device, vk::raii::PhysicalDevice& physicalDevice, const std::vector<Vertex>& vertices ): device(device), physicalDevice(physicalDevice)
 	{
-		vk::BufferCreateInfo bufferInfo{ .size = sizeof(vertices[0]) * vertices.size(),
+		vk::BufferCreateInfo bufferInfo{.size = sizeof(vertices[0]) * vertices.size(),
 										.usage = vk::BufferUsageFlagBits::eVertexBuffer,
 										.sharingMode = vk::SharingMode::eExclusive };
 		vertexBuffer = vk::raii::Buffer(device, bufferInfo);
