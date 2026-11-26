@@ -171,6 +171,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Vertex.h" />
+    <ClInclude Include="VertexBuffer.h" />
     <ClInclude Include="VulkanCommon.h" />
     <ClInclude Include="VulkanDevice.h" />
   </ItemGroup>

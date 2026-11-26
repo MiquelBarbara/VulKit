@@ -39,5 +39,8 @@
     <ClInclude Include="Vertex.h">
       <Filter>Archivos de origen</Filter>
     </ClInclude>
+    <ClInclude Include="VertexBuffer.h">
+      <Filter>Archivos de origen</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>
