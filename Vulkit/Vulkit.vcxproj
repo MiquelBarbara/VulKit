@@ -170,6 +170,7 @@
     <None Include="shader.slang" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Vertex.h" />
     <ClInclude Include="VulkanCommon.h" />
     <ClInclude Include="VulkanDevice.h" />
   </ItemGroup>
