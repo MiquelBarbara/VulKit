@@ -416,12 +416,12 @@ private:
         vk::PipelineViewportStateCreateInfo viewportState{ .viewportCount = 1, .scissorCount = 1 };
 
         vk::PipelineRasterizationStateCreateInfo rasterizer{ .depthClampEnable = vk::False,
-                                                    .rasterizerDiscardEnable = vk::False,
-                                                    .polygonMode = vk::PolygonMode::eFill,
-                                                    .cullMode = vk::CullModeFlagBits::eBack,
-                                                    .frontFace = vk::FrontFace::eClockwise,
-                                                    .depthBiasEnable = vk::False,
-                                                    .lineWidth = 1.0f };
+                                                            .rasterizerDiscardEnable = vk::False,
+                                                            .polygonMode = vk::PolygonMode::eFill,
+                                                            .cullMode = vk::CullModeFlagBits::eBack,
+                                                            .frontFace = vk::FrontFace::eCounterClockwise,
+                                                            .depthBiasEnable = vk::False,
+                                                            .lineWidth = 1.0f };
 
         vk::PipelineMultisampleStateCreateInfo multisampling{ .rasterizationSamples = vk::SampleCountFlagBits::e1, .sampleShadingEnable = vk::False };
 
@@ -540,6 +540,8 @@ private:
 
         commandBuffer.bindVertexBuffers(0, *vertexBuffer, { 0 });
         commandBuffer.bindIndexBuffer(*indexBuffer, 0, vk::IndexType::eUint16);
+        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout, 0, *descriptorSets[frameIndex], nullptr);
+
         commandBuffer.drawIndexed(static_cast<uint32_t>(indices.size()), 1, 0, 0, 0);
 
         commandBuffer.endRendering();
@@ -662,6 +664,35 @@ private:
         }
     }
 
+    void createDescriptorPool()
+    {
+        vk::DescriptorPoolSize poolSize{ .type = vk::DescriptorType::eUniformBuffer, .descriptorCount = MAX_FRAMES_IN_FLIGHT };
+        vk::DescriptorPoolCreateInfo poolInfo{ .flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, .maxSets = MAX_FRAMES_IN_FLIGHT, .poolSizeCount = 1, .pPoolSizes = &poolSize };
+        descriptorPool = vk::raii::DescriptorPool(device, poolInfo);
+    }
+
+    void createDescriptorSets()
+    {
+        std::vector<vk::DescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, *descriptorSetLayout);
+        vk::DescriptorSetAllocateInfo        allocInfo{ .descriptorPool = descriptorPool,
+                                                       .descriptorSetCount = static_cast<uint32_t>(layouts.size()),
+                                                       .pSetLayouts = layouts.data() };
+        descriptorSets = vk::raii::DescriptorSets(device, allocInfo);
+
+        for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+        {
+            vk::DescriptorBufferInfo bufferInfo{ .buffer = uniformBuffers[i], .offset = 0, .range = sizeof(UniformBufferObject) };
+            vk::WriteDescriptorSet   descriptorWrite{ .dstSet = descriptorSets[i],
+                                                     .dstBinding = 0,
+                                                     .dstArrayElement = 0,
+                                                     .descriptorCount = 1,
+                                                     .descriptorType = vk::DescriptorType::eUniformBuffer,
+                                                     .pBufferInfo = &bufferInfo };
+            device.updateDescriptorSets(descriptorWrite, {});
+
+        }
+    }
+
     void initVulkan() {
         createInstance();
         setupDebugMessenger();
@@ -676,6 +707,8 @@ private:
         createVertexBuffer();
         createIndexBuffer();
         createUniformBuffers();
+        createDescriptorPool();
+        createDescriptorSets();
         createCommandBuffers();
         createSyncObjects();
     }
@@ -843,6 +876,9 @@ private:
     std::vector<vk::raii::Buffer>       uniformBuffers;
     std::vector<vk::raii::DeviceMemory> uniformBuffersMemory;
     std::vector<void*>                  uniformBuffersMapped;
+
+    vk::raii::DescriptorPool descriptorPool = nullptr;
+    std::vector<vk::raii::DescriptorSet> descriptorSets;
 };
 
 int main()
