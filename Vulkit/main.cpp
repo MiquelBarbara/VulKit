@@ -232,12 +232,12 @@ private:
 
         // Check if the physicalDevice supports the required features (shader draw parameters, dynamic rendering and extended dynamic state)
         auto features = physicalDevice.template getFeatures2<vk::PhysicalDeviceFeatures2,
-            vk::PhysicalDeviceVulkan11Features,
             vk::PhysicalDeviceVulkan13Features,
             vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>();
 
-        bool supportsRequiredFeatures = features.template get<vk::PhysicalDeviceVulkan11Features>().shaderDrawParameters &&
+        bool supportsRequiredFeatures = features.template get<vk::PhysicalDeviceFeatures2>().features.samplerAnisotropy &&
             features.template get<vk::PhysicalDeviceVulkan13Features>().dynamicRendering &&
+            features.template get<vk::PhysicalDeviceVulkan13Features>().synchronization2 &&
             features.template get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>().extendedDynamicState;
 
         // Return true if the physicalDevice meets all the criteria
@@ -276,15 +276,10 @@ private:
         }
 
         // Create a chain of feature structures
-        vk::StructureChain<vk::PhysicalDeviceFeatures2,
-            vk::PhysicalDeviceVulkan11Features,
-            vk::PhysicalDeviceVulkan13Features,
-            vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>
-            featureChain = {
-                {},                                    // vk::PhysicalDeviceFeatures2 (empty for now)
-                {.shaderDrawParameters = true},        // Enable shader draw parameters from Vulkan 1.1
-                {.dynamicRendering = true},            // Enable dynamic rendering from Vulkan 1.3
-                {.extendedDynamicState = true}         // Enable extended dynamic state from the extension
+        vk::StructureChain<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan13Features, vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT> featureChain = {
+            {.features = {.samplerAnisotropy = true } },            // vk::PhysicalDeviceFeatures2
+            {.synchronization2 = true, .dynamicRendering = true },  // vk::PhysicalDeviceVulkan13Features
+            {.extendedDynamicState = true }                         // vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT
         };
         // create a Device
         float                     queuePriority = 0.5f;
@@ -381,14 +376,10 @@ private:
     {
         assert(swapChainImageViews.empty());
 
-        vk::ImageViewCreateInfo imageViewCreateInfo{ .viewType = vk::ImageViewType::e2D,
-                                                     .format = swapChainSurfaceFormat.format,
-                                                     .subresourceRange = { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 } };
-
+        swapChainImageViews.reserve(swapChainImages.size());
         for (auto& image : swapChainImages)
         {
-            imageViewCreateInfo.image = image;
-            swapChainImageViews.emplace_back(device, imageViewCreateInfo);
+            swapChainImageViews.emplace_back(createImageView(image, swapChainSurfaceFormat.format));
         }
     }
 
@@ -805,6 +796,33 @@ private:
         endSingleTimeCommands(std::move(commandBuffer));
     }
 
+    vk::raii::ImageView createImageView(vk::Image const& image, vk::Format format)
+    {
+        vk::ImageViewCreateInfo viewInfo{
+            .image = image,
+            .viewType = vk::ImageViewType::e2D,
+            .format = format,
+            .subresourceRange = {.aspectMask = vk::ImageAspectFlagBits::eColor, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1} };
+        return vk::raii::ImageView(device, viewInfo);
+    }
+
+    void createTextureImageView() {
+		textureImageView = createImageView(*textureImage, vk::Format::eR8G8B8A8Srgb);
+    }
+      
+    void createTextureSampler() {
+        vk::PhysicalDeviceProperties properties = physicalDevice.getProperties();
+        vk::SamplerCreateInfo        samplerInfo{.magFilter = vk::Filter::eLinear,
+                                                 .minFilter = vk::Filter::eLinear,
+                                                 .mipmapMode = vk::SamplerMipmapMode::eLinear,
+                                                 .addressModeU = vk::SamplerAddressMode::eRepeat,
+                                                 .addressModeV = vk::SamplerAddressMode::eRepeat,
+                                                 .addressModeW = vk::SamplerAddressMode::eRepeat,
+                                                 .anisotropyEnable = vk::True,
+                                                 .maxAnisotropy = properties.limits.maxSamplerAnisotropy };
+        textureSampler = vk::raii::Sampler(device, samplerInfo);
+    }
+
     void initVulkan() {
         createInstance();
         setupDebugMessenger();
@@ -817,6 +835,8 @@ private:
         createGraphicsPipeline();
         createCommandPool();
         createTextureImage();
+        createTextureImageView();
+        createTextureSampler();
         createVertexBuffer();
         createIndexBuffer();
         createUniformBuffers();
@@ -996,6 +1016,9 @@ private:
 	// Texture related members
     vk::raii::Image        textureImage = nullptr;
     vk::raii::DeviceMemory textureImageMemory = nullptr;
+    vk::raii::ImageView    textureImageView = nullptr;
+
+    vk::raii::Sampler      textureSampler = nullptr;
 };
 
 int main()
