@@ -38,7 +38,7 @@ add_slang_shader_target(VulKitShaders
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/slang.spv"
 )
 
-add_executable(VulKit main.cpp)
+add_executable(VulKit main.cpp VulkanDevice.cpp)
 add_dependencies(VulKit VulKitShaders)
 target_compile_features(VulKit PRIVATE cxx_std_20)
 target_link_libraries(VulKit PRIVATE Vulkan::Vulkan glfw glm::glm)

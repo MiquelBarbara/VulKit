@@ -1,4 +1,41 @@
 #include "VulkanDevice.h"
+#include <iostream>
+
+namespace {
+#ifdef NDEBUG
+constexpr bool enableValidationLayers = false;
+#else
+constexpr bool enableValidationLayers = true;
+#endif
+
+const std::vector<char const*> validationLayers = {
+    "VK_LAYER_KHRONOS_validation"
+};
+
+const std::vector<const char*> requiredDeviceExtension = { vk::KHRSwapchainExtensionName };
+
+static VKAPI_ATTR vk::Bool32 VKAPI_CALL debugCallback(vk::DebugUtilsMessageSeverityFlagBitsEXT       severity,
+    vk::DebugUtilsMessageTypeFlagsEXT              type,
+    const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
+    void* pUserData)
+{
+    if (severity == vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning || severity == vk::DebugUtilsMessageSeverityFlagBitsEXT::eError) {
+        std::cerr << "validation layer: type " << to_string(type) << " msg: " << pCallbackData->pMessage << std::endl;
+    }
+
+    return vk::False;
+}
+}
+
+
+Device::Device(GLFWwindow* window)
+{
+    createInstance();
+    setupDebugMessenger();
+    createSurface(window);
+    pickPhysicalDevice();
+    createLogicalDevice();
+}
 
 std::vector<const char*> Device::getRequiredInstanceExtensions()
 {
@@ -78,84 +115,61 @@ void Device::setupDebugMessenger()
     debugMessenger = instance.createDebugUtilsMessengerEXT(debugUtilsMessengerCreateInfoEXT);
 }
 
-bool Device::isDeviceSuitable(vk::raii::PhysicalDevice const& physicalDevice)
+void Device::createSurface(GLFWwindow* window)
 {
-    // Check if the physicalDevice supports the Vulkan 1.3 API version
-    bool supportsVulkan1_3 = physicalDevice.getProperties().apiVersion >= vk::ApiVersion13;
+    VkSurfaceKHR _surface;
+    if (glfwCreateWindowSurface(*instance, window, nullptr, &_surface) != 0) {
+        throw std::runtime_error("failed to create window surface!");
+    }
+    surface = vk::raii::SurfaceKHR(instance, _surface);
+}
 
-    // Check if any of the queue families support graphics operations
-    auto queueFamilies = physicalDevice.getQueueFamilyProperties();
-    bool supportsGraphics = std::ranges::any_of(queueFamilies, [](auto const& qfp) { return !!(qfp.queueFlags & vk::QueueFlagBits::eGraphics); });
+std::optional<uint32_t> Device::suitableQueueFamily(const vk::raii::PhysicalDevice& candidate) const
+{
+    if (candidate.getProperties().apiVersion < vk::ApiVersion13)
+        return std::nullopt;
 
-    // Check if all required physicalDevice extensions are available
-    auto availableDeviceExtensions = physicalDevice.enumerateDeviceExtensionProperties();
-    bool supportsAllRequiredExtensions =
-        std::ranges::all_of(requiredDeviceExtension,
-            [&availableDeviceExtensions](auto const& requiredDeviceExtension)
-            {
-                return std::ranges::any_of(availableDeviceExtensions,
-                    [requiredDeviceExtension](auto const& availableDeviceExtension)
-                    { return strcmp(availableDeviceExtension.extensionName, requiredDeviceExtension) == 0; });
-            });
+    const auto extensions = candidate.enumerateDeviceExtensionProperties();
+    if (std::ranges::none_of(extensions, [](const auto& ext) {
+        return std::strcmp(ext.extensionName, vk::KHRSwapchainExtensionName) == 0;
+    }))
+        return std::nullopt;
 
-    // Check if the physicalDevice supports the required features (shader draw parameters, dynamic rendering and extended dynamic state)
-    auto features = physicalDevice.template getFeatures2<vk::PhysicalDeviceFeatures2,
-        vk::PhysicalDeviceVulkan11Features,
-        vk::PhysicalDeviceVulkan13Features,
-        vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>();
+    const auto features = candidate.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan13Features>();
+    const auto& core = features.get<vk::PhysicalDeviceFeatures2>().features;
+    const auto& vulkan13 = features.get<vk::PhysicalDeviceVulkan13Features>();
+    if (!core.sampleRateShading || !core.samplerAnisotropy || !vulkan13.synchronization2 || !vulkan13.dynamicRendering)
+        return std::nullopt;
 
-    bool supportsRequiredFeatures = features.template get<vk::PhysicalDeviceVulkan11Features>().shaderDrawParameters &&
-        features.template get<vk::PhysicalDeviceVulkan13Features>().dynamicRendering &&
-        features.template get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>().extendedDynamicState;
+    if (candidate.getSurfaceFormatsKHR(*surface).empty() || candidate.getSurfacePresentModesKHR(*surface).empty())
+        return std::nullopt;
 
-    // Return true if the physicalDevice meets all the criteria
-    return supportsVulkan1_3 && supportsGraphics && supportsAllRequiredExtensions && supportsRequiredFeatures;
+    const auto families = candidate.getQueueFamilyProperties();
+    for (uint32_t i = 0; i < families.size(); ++i) {
+        if ((families[i].queueFlags & vk::QueueFlagBits::eGraphics) && candidate.getSurfaceSupportKHR(i, *surface))
+            return i;
+    }
+    return std::nullopt;
 }
 
 void Device::pickPhysicalDevice()
 {
-    std::vector<vk::raii::PhysicalDevice> physicalDevices = instance.enumeratePhysicalDevices();
-    auto const devIter = std::ranges::find_if(physicalDevices, [&](auto const& physicalDevice) { return isDeviceSuitable(physicalDevice); });
-    if (devIter == physicalDevices.end())
-    {
-        throw std::runtime_error("failed to find a suitable GPU!");
+    for (auto& candidate : instance.enumeratePhysicalDevices()) {
+        if (auto family = suitableQueueFamily(candidate)) {
+            physicalDevice = std::move(candidate);
+            queueIndex = *family;
+            return;
+        }
     }
-    physicalDevice = *devIter;
+    throw std::runtime_error("No suitable GPU supports the required rendering features and presentation surface.");
 }
 
 void Device::createLogicalDevice()
 {
-    // find the index of the first queue family that supports graphics
-    std::vector<vk::QueueFamilyProperties> queueFamilyProperties = physicalDevice.getQueueFamilyProperties();
-
-    // get the first index into queueFamilyProperties which supports both graphics and present
-    for (uint32_t qfpIndex = 0; qfpIndex < queueFamilyProperties.size(); qfpIndex++)
-    {
-        if ((queueFamilyProperties[qfpIndex].queueFlags & vk::QueueFlagBits::eGraphics) &&
-            physicalDevice.getSurfaceSupportKHR(qfpIndex, *surface))
-        {
-            // found a queue family that supports both graphics and present
-            queueIndex = qfpIndex;
-            break;
-        }
-    }
-    if (queueIndex == ~0)
-    {
-        throw std::runtime_error("Could not find a queue for graphics and present -> terminating");
-    }
-
-    // Create a chain of feature structures
-    vk::StructureChain<vk::PhysicalDeviceFeatures2,
-        vk::PhysicalDeviceVulkan11Features,
-        vk::PhysicalDeviceVulkan13Features,
-        vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>
-        featureChain = {
-            {},                                    // vk::PhysicalDeviceFeatures2 (empty for now)
-            {.shaderDrawParameters = true},        // Enable shader draw parameters from Vulkan 1.1
-            {.dynamicRendering = true},            // Enable dynamic rendering from Vulkan 1.3
-            {.extendedDynamicState = true}         // Enable extended dynamic state from the extension
+    vk::StructureChain<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan13Features> featureChain = {
+        {.features = {.sampleRateShading = true, .samplerAnisotropy = true}},
+        {.synchronization2 = true, .dynamicRendering = true}
     };
-    // create a Device
     float                     queuePriority = 0.5f;
     vk::DeviceQueueCreateInfo deviceQueueCreateInfo{ .queueFamilyIndex = queueIndex, .queueCount = 1, .pQueuePriorities = &queuePriority };
     vk::DeviceCreateInfo      deviceCreateInfo{ .pNext = &featureChain.get<vk::PhysicalDeviceFeatures2>(),

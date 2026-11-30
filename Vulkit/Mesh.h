@@ -2,15 +2,25 @@
 #include "VulkanCommon.h"
 #include "Vertex.h"
 
-class Mesh
-{
-public:
-	std::vector<uint32_t> getIndices() const { return indices; }
+// Mesh resource
+class Mesh {
 private:
-	std::vector<Vertex>    vertices;
-	std::vector<uint32_t>  indices;
-	vk::raii::Buffer       vertexBuffer = nullptr;
-	vk::raii::DeviceMemory vertexBufferMemory = nullptr;
-	vk::raii::Buffer       indexBuffer = nullptr;
-	vk::raii::DeviceMemory indexBufferMemory = nullptr;
+    // Vertex data management - stores per-vertex attributes like position, normal, UV coordinates
+    vk::Buffer vertexBuffer;                // GPU buffer containing vertex attribute data
+    vk::DeviceMemory vertexBufferMemory;    // GPU memory backing the vertex buffer
+    vk::DeviceSize vertexBufferOffset;      // Offset within the memory allocation for vertex buffer
+    uint32_t vertexCount = 0;               // Number of vertices in this mesh
+
+    // Index data management - defines triangle connectivity using vertex indices
+    vk::Buffer indexBuffer;                 // GPU buffer containing triangle index data
+    vk::DeviceMemory indexBufferMemory;     // GPU memory backing the index buffer
+    vk::DeviceSize indexBufferOffset;       // Offset within the memory allocation for index buffer
+    uint32_t indexCount = 0;                // Number of indices in this mesh (typically 3 per triangle)
+
+public:
+    explicit Mesh() {}
+
+    ~Mesh() {
+        //Unload();                           // Ensure GPU resources are cleaned up
+    }
 };
