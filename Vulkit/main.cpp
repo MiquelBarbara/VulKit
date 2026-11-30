@@ -230,6 +230,21 @@ private:
         return supportsVulkan1_3 && supportsGraphics && supportsAllRequiredExtensions && supportsRequiredFeatures;
     }
 
+    vk::SampleCountFlagBits getMaxUsableSampleCount()
+    {
+        vk::PhysicalDeviceProperties physicalDeviceProperties = physicalDevice.getProperties();
+
+        vk::SampleCountFlags counts = physicalDeviceProperties.limits.framebufferColorSampleCounts & physicalDeviceProperties.limits.framebufferDepthSampleCounts;
+        if (counts & vk::SampleCountFlagBits::e64) { return vk::SampleCountFlagBits::e64; }
+        if (counts & vk::SampleCountFlagBits::e32) { return vk::SampleCountFlagBits::e32; }
+        if (counts & vk::SampleCountFlagBits::e16) { return vk::SampleCountFlagBits::e16; }
+        if (counts & vk::SampleCountFlagBits::e8) { return vk::SampleCountFlagBits::e8; }
+        if (counts & vk::SampleCountFlagBits::e4) { return vk::SampleCountFlagBits::e4; }
+        if (counts & vk::SampleCountFlagBits::e2) { return vk::SampleCountFlagBits::e2; }
+
+        return vk::SampleCountFlagBits::e1;
+    }
+
     void pickPhysicalDevice()
     {
         std::vector<vk::raii::PhysicalDevice> physicalDevices = instance.enumeratePhysicalDevices();
@@ -239,6 +254,7 @@ private:
             throw std::runtime_error("failed to find a suitable GPU!");
         }
         physicalDevice = *devIter;
+        msaaSamples = getMaxUsableSampleCount();
     }
 
     void createLogicalDevice() {
@@ -263,7 +279,7 @@ private:
 
         // Create a chain of feature structures
         vk::StructureChain<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan13Features, vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT> featureChain = {
-            {.features = {.samplerAnisotropy = true } },            // vk::PhysicalDeviceFeatures2
+            {.features = {.sampleRateShading = vk::True, .samplerAnisotropy = vk::True} },            // vk::PhysicalDeviceFeatures2
             {.synchronization2 = true, .dynamicRendering = true },  // vk::PhysicalDeviceVulkan13Features
             {.extendedDynamicState = true }                         // vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT
         };
@@ -409,7 +425,11 @@ private:
                                                             .depthBiasEnable = vk::False,
                                                             .lineWidth = 1.0f };
 
-        vk::PipelineMultisampleStateCreateInfo multisampling{ .rasterizationSamples = vk::SampleCountFlagBits::e1, .sampleShadingEnable = vk::False };
+        vk::PipelineMultisampleStateCreateInfo multisampling{
+            .rasterizationSamples = msaaSamples,
+            .sampleShadingEnable = vk::True,        // enable sample shading in the pipeline
+            .minSampleShading = 0.2f             // min fraction for sample shading; closer to one is smoother
+        };
 
         vk::PipelineColorBlendAttachmentState colorBlendAttachment{ .blendEnable = vk::False,
                                                                     .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA };
@@ -517,12 +537,27 @@ private:
             vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
             vk::ImageAspectFlagBits::eDepth);
 
+        // Transition the multisampled color image to vk::ImageLayout::eColorAttachmentOptimal
+        transition_image_layout(
+            *colorImage,
+            vk::ImageLayout::eUndefined,
+            vk::ImageLayout::eColorAttachmentOptimal,
+            vk::AccessFlagBits2::eColorAttachmentWrite,
+            vk::AccessFlagBits2::eColorAttachmentWrite,
+            vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+            vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+            vk::ImageAspectFlagBits::eColor);
+
         vk::ClearValue clearColor = vk::ClearColorValue(0.0f, 0.0f, 0.0f, 1.0f);
         vk::ClearValue clearDepth = vk::ClearDepthStencilValue(1.0f, 0);
 
-        vk::RenderingAttachmentInfo attachmentInfo = {
-            .imageView = swapChainImageViews[imageIndex],
+        // Color attachment (multisampled) with resolve attachment
+        vk::RenderingAttachmentInfo colorAttachment = {
+            .imageView = colorImageView,
             .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+            .resolveMode = vk::ResolveModeFlagBits::eAverage,
+            .resolveImageView = swapChainImageViews[imageIndex],
+            .resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal,
             .loadOp = vk::AttachmentLoadOp::eClear,
             .storeOp = vk::AttachmentStoreOp::eStore,
             .clearValue = clearColor };
@@ -538,7 +573,7 @@ private:
             .renderArea = {.offset = {0, 0}, .extent = swapChainExtent},
             .layerCount = 1,
             .colorAttachmentCount = 1,
-            .pColorAttachments = &attachmentInfo,
+            .pColorAttachments = &colorAttachment,
             .pDepthAttachment = &depthAttachmentInfo };
 
         commandBuffer.beginRendering(renderingInfo);
@@ -701,14 +736,14 @@ private:
     }
 
     std::pair<vk::raii::Image, vk::raii::DeviceMemory> createImage(
-        uint32_t width, uint32_t height, uint32_t mipLevels, vk::Format format, vk::ImageTiling tiling, vk::ImageUsageFlags usage, vk::MemoryPropertyFlags properties)
+        uint32_t width, uint32_t height, uint32_t mipLevels, vk::SampleCountFlagBits numSamples, vk::Format format, vk::ImageTiling tiling, vk::ImageUsageFlags usage, vk::MemoryPropertyFlags properties)
     {
         vk::ImageCreateInfo imageInfo{.imageType = vk::ImageType::e2D,
                                       .format = format,
                                       .extent = {width, height, 1},
                                       .mipLevels = mipLevels,
                                       .arrayLayers = 1,
-                                      .samples = vk::SampleCountFlagBits::e1,
+                                      .samples = numSamples,
                                       .tiling = tiling,
                                       .usage = usage,
                                       .sharingMode = vk::SharingMode::eExclusive };
@@ -877,7 +912,7 @@ private:
         stagingBufferMemory.unmapMemory();
         stbi_image_free(pixels);
 
-        std::tie(textureImage, textureImageMemory) = createImage(texWidth, texHeight, mipLevels, vk::Format::eR8G8B8A8Srgb, vk::ImageTiling::eOptimal,
+        std::tie(textureImage, textureImageMemory) = createImage(texWidth, texHeight, mipLevels, vk::SampleCountFlagBits::e1, vk::Format::eR8G8B8A8Srgb, vk::ImageTiling::eOptimal,
                                                                     vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
                                                                     vk::MemoryPropertyFlagBits::eDeviceLocal);
         vk::raii::CommandBuffer commandBuffer = beginSingleTimeCommands();
@@ -941,10 +976,25 @@ private:
         return findSupportedFormat({ vk::Format::eD32Sfloat, vk::Format::eD32SfloatS8Uint, vk::Format::eD24UnormS8Uint }, vk::ImageTiling::eOptimal,vk::FormatFeatureFlagBits::eDepthStencilAttachment);
     }
 
+    void createColorResources()
+    {
+        vk::Format colorFormat = swapChainSurfaceFormat.format;
+
+        std::tie(colorImage, colorImageMemory) = createImage(swapChainExtent.width,
+            swapChainExtent.height,
+            1,
+            msaaSamples,
+            colorFormat,
+            vk::ImageTiling::eOptimal,
+            vk::ImageUsageFlagBits::eTransientAttachment | vk::ImageUsageFlagBits::eColorAttachment,
+            vk::MemoryPropertyFlagBits::eDeviceLocal);
+        colorImageView = createImageView(colorImage, colorFormat, vk::ImageAspectFlagBits::eColor, 1);
+    }
+
     void createDepthResources()
     {
         vk::Format depthFormat = findDepthFormat();
-        std::tie(depthImage, depthImageMemory) = createImage(swapChainExtent.width, swapChainExtent.height, 1, depthFormat, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
+        std::tie(depthImage, depthImageMemory) = createImage(swapChainExtent.width, swapChainExtent.height, 1, msaaSamples, depthFormat, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
         depthImageView = createImageView(depthImage, depthFormat, vk::ImageAspectFlagBits::eDepth, 1);
     }
 
@@ -1002,6 +1052,7 @@ private:
         depthFormat = findDepthFormat();
         createGraphicsPipeline();
         createCommandPool();
+        createColorResources();
         createDepthResources();
         createTextureImage();
         createTextureImageView();
@@ -1116,6 +1167,7 @@ private:
         cleanupSwapChain();
         createSwapChain();
         createImageViews();
+        createColorResources();
         createDepthResources();
     }
 
@@ -1145,6 +1197,8 @@ private:
     vk::raii::Queue graphicsQueue = nullptr;
     vk::raii::SurfaceKHR surface = nullptr;
 	vk::raii::Queue queue = nullptr;
+
+    vk::SampleCountFlagBits msaaSamples = vk::SampleCountFlagBits::e1;
 
 	// Swap chain related members
 	vk::Extent2D swapChainExtent;
@@ -1199,6 +1253,11 @@ private:
     vk::raii::ImageView    depthImageView = nullptr;
 
     vk::raii::Sampler      textureSampler = nullptr;
+
+    //Multisampling
+    vk::raii::Image        colorImage = nullptr;
+    vk::raii::DeviceMemory colorImageMemory = nullptr;
+    vk::raii::ImageView    colorImageView = nullptr;
 };
 
 int main()
