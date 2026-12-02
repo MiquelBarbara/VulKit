@@ -11,6 +11,7 @@ public:
     {
     }
 
+    vk::Image GetImage() const { return image.getImage(); }
     vk::ImageView GetImageView() const { return *imageView; }
     vk::Sampler GetSampler() const { return *sampler; }
 

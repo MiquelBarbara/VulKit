@@ -1,8 +1,11 @@
 #include "VulkanDevice.h"
 #include "Mesh.h"
+#include "Texture.h"
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include "Vertex.h"
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -30,6 +33,53 @@ namespace {
         }
 
         return vk::False;
+    }
+
+    void generateMipmaps(const vk::raii::CommandBuffer& commandBuffer, vk::Image image,
+        int32_t width, int32_t height, uint32_t mipLevels)
+    {
+        vk::ImageMemoryBarrier barrier{
+            .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+            .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
+            .image = image,
+            .subresourceRange = {.aspectMask = vk::ImageAspectFlagBits::eColor, .levelCount = 1, .layerCount = 1}
+        };
+
+        for (uint32_t level = 1; level < mipLevels; ++level)
+        {
+            barrier.subresourceRange.baseMipLevel = level - 1;
+            barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+            barrier.newLayout = vk::ImageLayout::eTransferSrcOptimal;
+            barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+            barrier.dstAccessMask = vk::AccessFlagBits::eTransferRead;
+            commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, barrier);
+
+            const int32_t nextWidth = std::max(width / 2, 1);
+            const int32_t nextHeight = std::max(height / 2, 1);
+            const vk::ImageBlit blit{
+                .srcSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor, .mipLevel = level - 1, .layerCount = 1},
+                .srcOffsets = std::array<vk::Offset3D, 2>({{}, {width, height, 1}}),
+                .dstSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor, .mipLevel = level, .layerCount = 1},
+                .dstOffsets = std::array<vk::Offset3D, 2>({{}, {nextWidth, nextHeight, 1}})
+            };
+            commandBuffer.blitImage(image, vk::ImageLayout::eTransferSrcOptimal, image, vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eLinear);
+
+            barrier.oldLayout = vk::ImageLayout::eTransferSrcOptimal;
+            barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+            barrier.srcAccessMask = vk::AccessFlagBits::eTransferRead;
+            barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+            commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier);
+
+            width = nextWidth;
+            height = nextHeight;
+        }
+
+        barrier.subresourceRange.baseMipLevel = mipLevels - 1;
+        barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+        barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+        commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier);
     }
 }
 
@@ -96,19 +146,111 @@ Mesh Device::createMesh(std::span<const Vertex> vertices, std::span<const uint32
     return Mesh(std::move(vertexBuffer), std::move(indexBuffer), static_cast<uint32_t>(indices.size()), vk::IndexType::eUint32);
 }
 
-Buffer Device::uploadMeshBuffer(std::span<const std::byte> data, vk::BufferUsageFlags usage) const
+Buffer Device::createStagingBuffer(std::span<const std::byte> data) const
 {
     const vk::DeviceSize size = data.size_bytes();
-    Buffer stagingBuffer(*this, size, vk::BufferUsageFlagBits::eTransferSrc,
-        vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+    Buffer stagingBuffer(*this, size, vk::BufferUsageFlagBits::eTransferSrc, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
     void* mappedData = stagingBuffer.mapMemory(0, size);
     std::memcpy(mappedData, data.data(), data.size_bytes());
     stagingBuffer.unmapMemory();
+    return stagingBuffer;
+}
 
-    Buffer buffer(*this, size, usage | vk::BufferUsageFlagBits::eTransferDst,
+Buffer Device::uploadMeshBuffer(std::span<const std::byte> data, vk::BufferUsageFlags usage) const
+{
+    Buffer stagingBuffer = createStagingBuffer(data);
+    Buffer buffer(*this, data.size_bytes(), usage | vk::BufferUsageFlagBits::eTransferDst,
         vk::MemoryPropertyFlagBits::eDeviceLocal);
-    copyBuffer(stagingBuffer.getBuffer(), buffer.getBuffer(), size);
+    copyBuffer(stagingBuffer.getBuffer(), buffer.getBuffer(), data.size_bytes());
     return buffer;
+}
+
+Texture Device::createTexture(std::span<const std::byte> rgbaPixels, uint32_t width, uint32_t height) const
+{
+    const auto limits = physicalDevice.getProperties().limits;
+    if (width == 0 || height == 0 || width > limits.maxImageDimension2D || height > limits.maxImageDimension2D)
+    {
+        throw std::invalid_argument("invalid texture dimensions");
+    }
+
+    constexpr size_t rgbaBytesPerPixel = 4;
+    const uint64_t pixelCount = static_cast<uint64_t>(width) * height;
+    if (pixelCount > std::numeric_limits<size_t>::max() / rgbaBytesPerPixel ||
+        rgbaPixels.size() != pixelCount * rgbaBytesPerPixel)
+    {
+        throw std::invalid_argument("RGBA8 data size does not match texture dimensions");
+    }
+
+    constexpr auto format = vk::Format::eR8G8B8A8Srgb;
+    const uint32_t mipLevels = std::bit_width(std::max(width, height));
+    auto usage = vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled;
+    if (mipLevels > 1)
+    {
+        const auto required = vk::FormatFeatureFlagBits::eBlitSrc | vk::FormatFeatureFlagBits::eBlitDst | vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
+        if ((physicalDevice.getFormatProperties(format).optimalTilingFeatures & required) != required)
+        {
+            throw std::runtime_error("texture image format does not support linear blitting!");
+        }
+        usage |= vk::ImageUsageFlagBits::eTransferSrc;
+    }
+
+    Buffer stagingBuffer = createStagingBuffer(rgbaPixels);
+    Image image(*this, width, height, mipLevels, vk::SampleCountFlagBits::e1, format, vk::ImageTiling::eOptimal, usage, vk::MemoryPropertyFlagBits::eDeviceLocal);
+    const vk::Image imageHandle = image.getImage();
+    submitOneTime([&](vk::raii::CommandBuffer& commandBuffer) {
+        const vk::ImageMemoryBarrier barrier{
+            .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eTransferDstOptimal,
+            .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+            .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
+            .image = imageHandle,
+            .subresourceRange = {.aspectMask = vk::ImageAspectFlagBits::eColor, .levelCount = mipLevels, .layerCount = 1}
+        };
+        commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, barrier);
+
+        const vk::BufferImageCopy region{
+            .imageSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor, .layerCount = 1},
+            .imageExtent = {width, height, 1}
+        };
+        commandBuffer.copyBufferToImage(stagingBuffer.getBuffer(), imageHandle, vk::ImageLayout::eTransferDstOptimal, region);
+        generateMipmaps(commandBuffer, imageHandle, static_cast<int32_t>(width), static_cast<int32_t>(height), mipLevels);
+    });
+
+    auto imageView = createImageView(imageHandle, format, vk::ImageAspectFlagBits::eColor, mipLevels);
+    const vk::SamplerCreateInfo samplerInfo{
+        .magFilter = vk::Filter::eLinear,
+        .minFilter = vk::Filter::eLinear,
+        .mipmapMode = vk::SamplerMipmapMode::eLinear,
+        .addressModeU = vk::SamplerAddressMode::eRepeat,
+        .addressModeV = vk::SamplerAddressMode::eRepeat,
+        .addressModeW = vk::SamplerAddressMode::eRepeat,
+        .anisotropyEnable = vk::True,
+        .maxAnisotropy = limits.maxSamplerAnisotropy,
+        .compareOp = vk::CompareOp::eAlways,
+        .maxLod = vk::LodClampNone
+    };
+    return Texture(std::move(image), std::move(imageView), vk::raii::Sampler(device, samplerInfo));
+}
+
+Texture Device::createDepthTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const
+{
+    Image image(*this, extent.width, extent.height, 1, samples, format, vk::ImageTiling::eOptimal,
+        vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
+    auto imageView = createImageView(image.getImage(), format, vk::ImageAspectFlagBits::eDepth, 1);
+    return Texture(std::move(image), std::move(imageView), vk::raii::Sampler(nullptr));
+}
+
+vk::raii::ImageView Device::createImageView(vk::Image image, vk::Format format,
+    vk::ImageAspectFlags aspect, uint32_t mipLevels) const
+{
+    const vk::ImageViewCreateInfo viewInfo{
+        .image = image,
+        .viewType = vk::ImageViewType::e2D,
+        .format = format,
+        .subresourceRange = {.aspectMask = aspect, .levelCount = mipLevels, .layerCount = 1}
+    };
+    return vk::raii::ImageView(device, viewInfo);
 }
 
 std::vector<const char*> Device::getRequiredInstanceExtensions()
@@ -168,12 +310,11 @@ void Device::createInstance()
         throw std::runtime_error("Required extension not supported: " + std::string(*unsupportedPropertyIt));
     }
 
-    vk::InstanceCreateInfo createInfo{
-        .pApplicationInfo = &appInfo,
-        .enabledLayerCount = static_cast<uint32_t>(requiredLayers.size()),
-        .ppEnabledLayerNames = requiredLayers.data(),
-        .enabledExtensionCount = static_cast<uint32_t>(requiredExtensions.size()),
-        .ppEnabledExtensionNames = requiredExtensions.data() };
+    vk::InstanceCreateInfo createInfo{  .pApplicationInfo = &appInfo,
+                                        .enabledLayerCount = static_cast<uint32_t>(requiredLayers.size()),
+                                        .ppEnabledLayerNames = requiredLayers.data(),
+                                        .enabledExtensionCount = static_cast<uint32_t>(requiredExtensions.size()),
+                                        .ppEnabledExtensionNames = requiredExtensions.data() };
     instance = vk::raii::Instance(context, createInfo);
 }
 
@@ -201,7 +342,9 @@ void Device::createSurface(GLFWwindow* window)
 std::optional<uint32_t> Device::suitableQueueFamily(const vk::raii::PhysicalDevice& candidate) const
 {
     if (candidate.getProperties().apiVersion < vk::ApiVersion13)
+    {
         return std::nullopt;
+    }
 
     const auto extensions = candidate.enumerateDeviceExtensionProperties();
     if (std::ranges::none_of(extensions, [](const auto& ext) {
@@ -213,15 +356,21 @@ std::optional<uint32_t> Device::suitableQueueFamily(const vk::raii::PhysicalDevi
     const auto& core = features.get<vk::PhysicalDeviceFeatures2>().features;
     const auto& vulkan13 = features.get<vk::PhysicalDeviceVulkan13Features>();
     if (!core.sampleRateShading || !core.samplerAnisotropy || !vulkan13.synchronization2 || !vulkan13.dynamicRendering)
+    {
         return std::nullopt;
+    }
 
     if (candidate.getSurfaceFormatsKHR(*surface).empty() || candidate.getSurfacePresentModesKHR(*surface).empty())
+    {
         return std::nullopt;
+    }
 
     const auto families = candidate.getQueueFamilyProperties();
     for (uint32_t i = 0; i < families.size(); ++i) {
         if ((families[i].queueFlags & vk::QueueFlagBits::eGraphics) && candidate.getSurfaceSupportKHR(i, *surface))
+        {
             return i;
+        }
     }
     return std::nullopt;
 }

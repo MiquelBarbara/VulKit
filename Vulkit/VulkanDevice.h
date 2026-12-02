@@ -8,6 +8,7 @@
 
 class Buffer;
 class Mesh;
+class Texture;
 struct Vertex;
 
 class Device {
@@ -25,6 +26,10 @@ public:
     void submitOneTime(const std::function<void(vk::raii::CommandBuffer&)>& recordCommands) const;
     void copyBuffer(vk::Buffer source, vk::Buffer destination, vk::DeviceSize size) const;
     Mesh createMesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices) const;
+    Texture createTexture(std::span<const std::byte> rgbaPixels, uint32_t width, uint32_t height) const;
+    Texture createDepthTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const;
+    vk::raii::ImageView createImageView(vk::Image image, vk::Format format,
+        vk::ImageAspectFlags aspect, uint32_t mipLevels) const;
 
     uint32_t findMemoryType(uint32_t typeFilter, vk::MemoryPropertyFlags properties) const {
         vk::PhysicalDeviceMemoryProperties memProperties = physicalDevice.getMemoryProperties();
@@ -47,6 +52,7 @@ private:
     std::optional<uint32_t> suitableQueueFamily(const vk::raii::PhysicalDevice& candidate) const;
     void pickPhysicalDevice();
     void createLogicalDevice();
+    Buffer createStagingBuffer(std::span<const std::byte> data) const;
     Buffer uploadMeshBuffer(std::span<const std::byte> data, vk::BufferUsageFlags usage) const;
 
 private:
