@@ -359,20 +359,6 @@ private:
         }
     }
 
-    Buffer uploadMeshBuffer(const void* data, vk::DeviceSize size, vk::BufferUsageFlags usage)
-    {
-        Buffer stagingBuffer(gpu, size, vk::BufferUsageFlagBits::eTransferSrc,
-            vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
-        void* mappedData = stagingBuffer.mapMemory(0, size);
-        memcpy(mappedData, data, size);
-        stagingBuffer.unmapMemory();
-
-        Buffer buffer(gpu, size, usage | vk::BufferUsageFlagBits::eTransferDst,
-            vk::MemoryPropertyFlagBits::eDeviceLocal);
-        gpu.copyBuffer(stagingBuffer.getBuffer(), buffer.getBuffer(), size);
-        return buffer;
-    }
-
     void createDescriptorSetLayout() {
         std::array<vk::DescriptorSetLayoutBinding, 2> bindings{
             {{.binding = 0, .descriptorType = vk::DescriptorType::eUniformBuffer, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eVertex},
@@ -713,17 +699,7 @@ private:
             }
         }
 
-        if (indices.empty())
-        {
-            throw std::runtime_error("model contains no mesh indices");
-        }
-
-        auto vertexBuffer = uploadMeshBuffer(vertices.data(), sizeof(Vertex) * vertices.size(),
-            vk::BufferUsageFlagBits::eVertexBuffer);
-        auto indexBuffer = uploadMeshBuffer(indices.data(), sizeof(uint32_t) * indices.size(),
-            vk::BufferUsageFlagBits::eIndexBuffer);
-        mesh.emplace(std::move(vertexBuffer), std::move(indexBuffer),
-            static_cast<uint32_t>(indices.size()), vk::IndexTypeValue<decltype(indices)::value_type>::value);
+        mesh.emplace(gpu.createMesh(vertices, indices));
 	}
 
     void initVulkan() {

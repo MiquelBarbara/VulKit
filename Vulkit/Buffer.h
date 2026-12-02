@@ -5,7 +5,7 @@
 class Buffer {
 public:
 
-	Buffer(Device& device, vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags properties): device(device)
+	Buffer(const Device& device, vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags properties)
 	{
 		vk::BufferCreateInfo   bufferInfo{ .size = size, .usage = usage, .sharingMode = vk::SharingMode::eExclusive };
 		this->buffer = vk::raii::Buffer(device.Logic(), bufferInfo);
@@ -28,8 +28,6 @@ public:
 	}
 
 private:
-	Device& device;
-
 	vk::raii::DeviceMemory memory = nullptr;
 	vk::raii::Buffer buffer = nullptr;
 };

@@ -1,32 +1,36 @@
 #include "VulkanDevice.h"
+#include "Mesh.h"
+#define GLM_FORCE_DEPTH_ZERO_TO_ONE
+#include "Vertex.h"
 #include <algorithm>
 #include <cstring>
 #include <iostream>
+#include <limits>
 
 namespace {
-#ifdef NDEBUG
-constexpr bool enableValidationLayers = false;
-#else
-constexpr bool enableValidationLayers = true;
-#endif
+    #ifdef NDEBUG
+    constexpr bool enableValidationLayers = false;
+    #else
+    constexpr bool enableValidationLayers = true;
+    #endif
 
-const std::vector<char const*> validationLayers = {
-    "VK_LAYER_KHRONOS_validation"
-};
+    const std::vector<char const*> validationLayers = {
+        "VK_LAYER_KHRONOS_validation"
+    };
 
-const std::vector<const char*> requiredDeviceExtension = { vk::KHRSwapchainExtensionName };
+    const std::vector<const char*> requiredDeviceExtension = { vk::KHRSwapchainExtensionName };
 
-static VKAPI_ATTR vk::Bool32 VKAPI_CALL debugCallback(vk::DebugUtilsMessageSeverityFlagBitsEXT       severity,
-    vk::DebugUtilsMessageTypeFlagsEXT              type,
-    const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
-    void* pUserData)
-{
-    if (severity == vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning || severity == vk::DebugUtilsMessageSeverityFlagBitsEXT::eError) {
-        std::cerr << "validation layer: type " << to_string(type) << " msg: " << pCallbackData->pMessage << std::endl;
+    static VKAPI_ATTR vk::Bool32 VKAPI_CALL debugCallback(vk::DebugUtilsMessageSeverityFlagBitsEXT       severity,
+        vk::DebugUtilsMessageTypeFlagsEXT              type,
+        const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
+        void* pUserData)
+    {
+        if (severity == vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning || severity == vk::DebugUtilsMessageSeverityFlagBitsEXT::eError) {
+            std::cerr << "validation layer: type " << to_string(type) << " msg: " << pCallbackData->pMessage << std::endl;
+        }
+
+        return vk::False;
     }
-
-    return vk::False;
-}
 }
 
 
@@ -66,6 +70,45 @@ void Device::copyBuffer(vk::Buffer source, vk::Buffer destination, vk::DeviceSiz
     submitOneTime([source, destination, size](vk::raii::CommandBuffer& commandBuffer) {
         commandBuffer.copyBuffer(source, destination, vk::BufferCopy{ .size = size });
     });
+}
+
+Mesh Device::createMesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices) const
+{
+    if (vertices.empty() || indices.empty())
+    {
+        throw std::invalid_argument("mesh requires vertices and indices");
+    }
+
+    if (indices.size() > std::numeric_limits<uint32_t>::max())
+    {
+        throw std::length_error("mesh has too many indices");
+    }
+
+    if (std::ranges::any_of(indices, [vertexCount = vertices.size()](uint32_t index) {
+            return index >= vertexCount;
+        }))
+    {
+        throw std::invalid_argument("mesh index exceeds the vertex range");
+    }
+
+    auto vertexBuffer = uploadMeshBuffer(std::as_bytes(vertices), vk::BufferUsageFlagBits::eVertexBuffer);
+    auto indexBuffer = uploadMeshBuffer(std::as_bytes(indices), vk::BufferUsageFlagBits::eIndexBuffer);
+    return Mesh(std::move(vertexBuffer), std::move(indexBuffer), static_cast<uint32_t>(indices.size()), vk::IndexType::eUint32);
+}
+
+Buffer Device::uploadMeshBuffer(std::span<const std::byte> data, vk::BufferUsageFlags usage) const
+{
+    const vk::DeviceSize size = data.size_bytes();
+    Buffer stagingBuffer(*this, size, vk::BufferUsageFlagBits::eTransferSrc,
+        vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+    void* mappedData = stagingBuffer.mapMemory(0, size);
+    std::memcpy(mappedData, data.data(), data.size_bytes());
+    stagingBuffer.unmapMemory();
+
+    Buffer buffer(*this, size, usage | vk::BufferUsageFlagBits::eTransferDst,
+        vk::MemoryPropertyFlagBits::eDeviceLocal);
+    copyBuffer(stagingBuffer.getBuffer(), buffer.getBuffer(), size);
+    return buffer;
 }
 
 std::vector<const char*> Device::getRequiredInstanceExtensions()
