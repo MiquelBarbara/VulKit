@@ -112,16 +112,18 @@ private:
 
     void createSwapChainResources()
     {
-        assert(swapChainImageViews.empty());
+        assert(swapChainImageViews.empty() && renderFinishedSemaphores.empty());
 
         swapChain.emplace(gpu, m_window.get());
         swapChainImages = swapChain->getSwapChain().getImages();
         const vk::Format colorFormat = swapChain->getSwapChainSurfaceFormat().format;
 
         swapChainImageViews.reserve(swapChainImages.size());
+        renderFinishedSemaphores.reserve(swapChainImages.size());
         for (vk::Image image : swapChainImages)
         {
             swapChainImageViews.emplace_back(createImageView(image, colorFormat, vk::ImageAspectFlagBits::eColor, 1));
+            renderFinishedSemaphores.emplace_back(gpu.Logic(), vk::SemaphoreCreateInfo());
         }
     }
 
@@ -346,31 +348,15 @@ private:
         commandBuffer.end();
     }
 
-    void createSyncObjects()
+    void createFrameSyncObjects()
     {
-        assert(presentCompleteSemaphores.empty() && renderFinishedSemaphores.empty() && inFlightFences.empty());
-
-        for (size_t i = 0; i < swapChainImages.size(); i++)
-        {
-            renderFinishedSemaphores.emplace_back(gpu.Logic(), vk::SemaphoreCreateInfo());
-        }
+        assert(presentCompleteSemaphores.empty() && inFlightFences.empty());
 
         for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
         {
             presentCompleteSemaphores.emplace_back(gpu.Logic(), vk::SemaphoreCreateInfo());
             inFlightFences.emplace_back(gpu.Logic(), vk::FenceCreateInfo{ .flags = vk::FenceCreateFlagBits::eSignaled });
         }
-    }
-
-    std::pair<vk::raii::Buffer, vk::raii::DeviceMemory> createBuffer(vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags properties)
-    {
-        vk::BufferCreateInfo   bufferInfo{ .size = size, .usage = usage, .sharingMode = vk::SharingMode::eExclusive };
-        vk::raii::Buffer       buffer = vk::raii::Buffer(gpu.Logic(), bufferInfo);
-        vk::MemoryRequirements memRequirements = buffer.getMemoryRequirements();
-        vk::MemoryAllocateInfo allocInfo{ .allocationSize = memRequirements.size, .memoryTypeIndex = gpu.findMemoryType(memRequirements.memoryTypeBits, properties) };
-        vk::raii::DeviceMemory bufferMemory = vk::raii::DeviceMemory(gpu.Logic(), allocInfo);
-        buffer.bindMemory(*bufferMemory, 0);
-        return { std::move(buffer), std::move(bufferMemory) };
     }
 
     Buffer uploadMeshBuffer(const void* data, vk::DeviceSize size, vk::BufferUsageFlags usage)
@@ -383,7 +369,7 @@ private:
 
         Buffer buffer(gpu, size, usage | vk::BufferUsageFlagBits::eTransferDst,
             vk::MemoryPropertyFlagBits::eDeviceLocal);
-        copyBuffer(stagingBuffer.getBuffer(), buffer.getBuffer(), size);
+        gpu.copyBuffer(stagingBuffer.getBuffer(), buffer.getBuffer(), size);
         return buffer;
     }
 
@@ -398,13 +384,12 @@ private:
 
     void createUniformBuffers()
     {
+        constexpr vk::DeviceSize bufferSize = sizeof(UniformBufferObject);
         for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
         {
-            vk::DeviceSize bufferSize = sizeof(UniformBufferObject);
-            auto [buffer, bufferMem] = createBuffer(bufferSize, vk::BufferUsageFlagBits::eUniformBuffer, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
-            uniformBuffers.emplace_back(std::move(buffer));
-            uniformBuffersMemory.emplace_back(std::move(bufferMem));
-            uniformBuffersMapped.emplace_back(uniformBuffersMemory.back().mapMemory(0, bufferSize));
+            auto& buffer = uniformBuffers.emplace_back(gpu, bufferSize, vk::BufferUsageFlagBits::eUniformBuffer,
+                vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+            uniformBuffersMapped.emplace_back(buffer.mapMemory(0, bufferSize));
         }
     }
 
@@ -429,7 +414,7 @@ private:
 
         for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
         {
-            vk::DescriptorBufferInfo bufferInfo{ .buffer = uniformBuffers[i], .offset = 0, .range = sizeof(UniformBufferObject) };
+            vk::DescriptorBufferInfo bufferInfo{ .buffer = uniformBuffers[i].getBuffer(), .offset = 0, .range = sizeof(UniformBufferObject) };
             vk::DescriptorImageInfo imageInfo{ .sampler = texture->GetSampler(),
                                               .imageView = texture->GetImageView(),
                                               .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
@@ -484,7 +469,7 @@ private:
         commandBuffer.pipelineBarrier(sourceStage, destinationStage, {}, {}, nullptr, barrier);
     }
 
-    void copyBufferToImage(vk::raii::CommandBuffer& commandBuffer, const vk::raii::Buffer& buffer, vk::Image image, uint32_t width, uint32_t height) {
+    void copyBufferToImage(vk::raii::CommandBuffer& commandBuffer, vk::Buffer buffer, vk::Image image, uint32_t width, uint32_t height) {
         vk::BufferImageCopy region{.bufferOffset = 0,
                                    .bufferRowLength = 0,
                                    .bufferImageHeight = 0,
@@ -492,33 +477,6 @@ private:
                                    .imageOffset = {0, 0, 0},
                                    .imageExtent = {width, height, 1} };
         commandBuffer.copyBufferToImage(buffer, image, vk::ImageLayout::eTransferDstOptimal, region);
-    }
-
-    void copyBuffer(vk::Buffer srcBuffer, vk::Buffer dstBuffer, vk::DeviceSize size)
-    {
-        vk::raii::CommandBuffer commandCopyBuffer = beginSingleTimeCommands();
-        commandCopyBuffer.copyBuffer(srcBuffer, dstBuffer, vk::BufferCopy{ .size = size });
-        endSingleTimeCommands(std::move(commandCopyBuffer));
-    }
-
-    vk::raii::CommandBuffer beginSingleTimeCommands()
-    {
-        vk::CommandBufferAllocateInfo allocInfo{ .commandPool = commandPool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = 1 };
-        vk::raii::CommandBuffer       commandBuffer = std::move(vk::raii::CommandBuffers(gpu.Logic(), allocInfo).front());
-
-        vk::CommandBufferBeginInfo beginInfo{ .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit };
-        commandBuffer.begin(beginInfo);
-
-        return std::move(commandBuffer);
-    }
-
-    void endSingleTimeCommands(vk::raii::CommandBuffer&& commandBuffer)
-    {
-        commandBuffer.end();
-
-        vk::SubmitInfo submitInfo{ .commandBufferCount = 1, .pCommandBuffers = &*commandBuffer };
-        gpu.Queue().submit(submitInfo, nullptr);
-        gpu.Queue().waitIdle();
     }
 
     void generateMipmaps(vk::raii::CommandBuffer& commandBuffer,
@@ -610,10 +568,11 @@ private:
         const uint32_t mipLevels = std::bit_width(std::max(width, height));
         const vk::DeviceSize imageSize = static_cast<vk::DeviceSize>(texWidth) * texHeight * STBI_rgb_alpha;
 
-        auto [stagingBuffer, stagingBufferMemory] = createBuffer(imageSize, vk::BufferUsageFlagBits::eTransferSrc, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
-        void* data = stagingBufferMemory.mapMemory(0, imageSize);
+        Buffer stagingBuffer(gpu, imageSize, vk::BufferUsageFlagBits::eTransferSrc,
+            vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+        void* data = stagingBuffer.mapMemory(0, imageSize);
         memcpy(data, pixels.get(), imageSize);
-        stagingBufferMemory.unmapMemory();
+        stagingBuffer.unmapMemory();
         pixels.reset();
 
         constexpr auto textureFormat = vk::Format::eR8G8B8A8Srgb;
@@ -625,12 +584,11 @@ private:
         Image image(gpu, width, height, mipLevels, vk::SampleCountFlagBits::e1,
             textureFormat, vk::ImageTiling::eOptimal, usage, vk::MemoryPropertyFlagBits::eDeviceLocal);
         const vk::Image imageHandle = image.getImage();
-        vk::raii::CommandBuffer commandBuffer = beginSingleTimeCommands();
-        transitionImageLayout(commandBuffer, imageHandle, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, mipLevels);
-        copyBufferToImage(commandBuffer, stagingBuffer, imageHandle, width, height);
-        generateMipmaps(commandBuffer, imageHandle, textureFormat, texWidth, texHeight, mipLevels);
-
-        endSingleTimeCommands(std::move(commandBuffer));
+        gpu.submitOneTime([&](vk::raii::CommandBuffer& commandBuffer) {
+            transitionImageLayout(commandBuffer, imageHandle, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, mipLevels);
+            copyBufferToImage(commandBuffer, stagingBuffer.getBuffer(), imageHandle, width, height);
+            generateMipmaps(commandBuffer, imageHandle, textureFormat, texWidth, texHeight, mipLevels);
+        });
 
         auto imageView = createImageView(imageHandle, textureFormat, vk::ImageAspectFlagBits::eColor, mipLevels);
         auto sampler = createTextureSampler();
@@ -783,7 +741,7 @@ private:
         createDescriptorPool();
         createDescriptorSets();
         createCommandBuffers();
-        createSyncObjects();
+        createFrameSyncObjects();
     }
 
     void updateUniformBuffer(uint32_t currentImage)
@@ -800,7 +758,6 @@ private:
         ubo.proj = glm::perspective(glm::radians(45.0f), static_cast<float>(swapChainExtent.width) / static_cast<float>(swapChainExtent.height), 0.1f, 10.0f);
 
         memcpy(uniformBuffersMapped[currentImage], &ubo, sizeof(ubo));
-
     }
 
     void drawFrame() {
@@ -879,6 +836,7 @@ private:
         }
 
         gpu.Logic().waitIdle();
+        renderFinishedSemaphores.clear();
         swapChainImageViews.clear();
         swapChainImages.clear();
         createSwapChainResources();
@@ -921,9 +879,8 @@ private:
     std::optional<Mesh> mesh;
     std::optional<Texture> texture;
 
-    std::vector<vk::raii::Buffer>       uniformBuffers;
-    std::vector<vk::raii::DeviceMemory> uniformBuffersMemory;
-    std::vector<void*>                  uniformBuffersMapped;
+    std::vector<Buffer> uniformBuffers;
+    std::vector<void*> uniformBuffersMapped;
 
     vk::raii::DescriptorPool descriptorPool = nullptr;
     std::vector<vk::raii::DescriptorSet> descriptorSets;

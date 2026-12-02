@@ -37,6 +37,35 @@ Device::Device(GLFWwindow* window)
     createSurface(window);
     pickPhysicalDevice();
     createLogicalDevice();
+
+    vk::CommandPoolCreateInfo poolInfo{ .flags = vk::CommandPoolCreateFlagBits::eTransient,
+                                        .queueFamilyIndex = queueIndex };
+    uploadCommandPool = vk::raii::CommandPool(device, poolInfo);
+}
+
+void Device::submitOneTime(const std::function<void(vk::raii::CommandBuffer&)>& recordCommands) const
+{
+    vk::CommandBufferAllocateInfo allocInfo{ .commandPool = *uploadCommandPool,
+                                            .level = vk::CommandBufferLevel::ePrimary,
+                                            .commandBufferCount = 1 };
+    vk::raii::CommandBuffers commandBuffers(device, allocInfo);
+    auto& commandBuffer = commandBuffers.front();
+
+    vk::CommandBufferBeginInfo beginInfo{ .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit };
+    commandBuffer.begin(beginInfo);
+    recordCommands(commandBuffer);
+    commandBuffer.end();
+
+    vk::SubmitInfo submitInfo{ .commandBufferCount = 1, .pCommandBuffers = &*commandBuffer };
+    queue.submit(submitInfo, nullptr);
+    queue.waitIdle();
+}
+
+void Device::copyBuffer(vk::Buffer source, vk::Buffer destination, vk::DeviceSize size) const
+{
+    submitOneTime([source, destination, size](vk::raii::CommandBuffer& commandBuffer) {
+        commandBuffer.copyBuffer(source, destination, vk::BufferCopy{ .size = size });
+    });
 }
 
 std::vector<const char*> Device::getRequiredInstanceExtensions()

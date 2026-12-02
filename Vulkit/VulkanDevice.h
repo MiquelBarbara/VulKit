@@ -1,5 +1,6 @@
 #pragma once
 #include "VulkanCommon.h"
+#include <functional>
 #include <optional>
 
 class Device {
@@ -13,6 +14,9 @@ public:
     const vk::raii::Queue& Queue() const { return queue; }
     uint32_t QueueFamilyIndex() const { return queueIndex; }
     vk::SurfaceKHR Surface() const { return *surface; }
+
+    void submitOneTime(const std::function<void(vk::raii::CommandBuffer&)>& recordCommands) const;
+    void copyBuffer(vk::Buffer source, vk::Buffer destination, vk::DeviceSize size) const;
 
     uint32_t findMemoryType(uint32_t typeFilter, vk::MemoryPropertyFlags properties) const {
         vk::PhysicalDeviceMemoryProperties memProperties = physicalDevice.getMemoryProperties();
@@ -44,5 +48,6 @@ private:
 	vk::raii::PhysicalDevice physicalDevice = nullptr;
 	vk::raii::Device device = nullptr;
     vk::raii::Queue queue = nullptr;
+    vk::raii::CommandPool uploadCommandPool = nullptr;
     uint32_t queueIndex = ~0;
 };
