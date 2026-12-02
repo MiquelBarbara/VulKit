@@ -5,6 +5,13 @@
 
 SwapChain::SwapChain(Device& gpu, GLFWwindow* window) : gpu(gpu), window(window) {
 	createSwapChain();
+
+    const auto images = swapChain.getImages();
+    textures.reserve(images.size());
+    for (vk::Image image : images)
+    {
+        textures.emplace_back(image, gpu.createImageView(image, surfaceFormat.format, vk::ImageAspectFlagBits::eColor, 1));
+    }
 }
 
 uint32_t SwapChain::chooseSwapMinImageCount(vk::SurfaceCapabilitiesKHR const& surfaceCapabilities)

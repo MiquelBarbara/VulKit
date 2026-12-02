@@ -233,6 +233,15 @@ Texture Device::createTexture(std::span<const std::byte> rgbaPixels, uint32_t wi
     return Texture(std::move(image), std::move(imageView), vk::raii::Sampler(device, samplerInfo));
 }
 
+Texture Device::createColorTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const
+{
+    Image image(*this, extent.width, extent.height, 1, samples, format, vk::ImageTiling::eOptimal,
+        vk::ImageUsageFlagBits::eTransientAttachment | vk::ImageUsageFlagBits::eColorAttachment,
+        vk::MemoryPropertyFlagBits::eDeviceLocal);
+    auto imageView = createImageView(image.getImage(), format, vk::ImageAspectFlagBits::eColor, 1);
+    return Texture(std::move(image), std::move(imageView), vk::raii::Sampler(nullptr));
+}
+
 Texture Device::createDepthTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const
 {
     Image image(*this, extent.width, extent.height, 1, samples, format, vk::ImageTiling::eOptimal,

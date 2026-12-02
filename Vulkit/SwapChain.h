@@ -1,6 +1,9 @@
 #pragma once
+#include "Texture.h"
 #include "VulkanCommon.h"
 #include "VulkanDevice.h"
+#include <span>
+#include <vector>
 
 class SwapChain {
 public:
@@ -9,6 +12,7 @@ public:
     const vk::raii::SwapchainKHR& getSwapChain() const { return swapChain; }
     vk::Extent2D getSwapChainExtent() const { return extent; }
     vk::SurfaceFormatKHR getSwapChainSurfaceFormat() const { return surfaceFormat; }
+    std::span<const Texture> getTextures() const { return textures; }
 
 private:
     void createSwapChain();
@@ -24,4 +28,5 @@ private:
     vk::raii::SwapchainKHR swapChain = nullptr;
     vk::Extent2D extent;
     vk::SurfaceFormatKHR surfaceFormat;
+    std::vector<Texture> textures;
 };

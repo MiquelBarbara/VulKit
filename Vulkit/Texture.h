@@ -1,6 +1,7 @@
 #pragma once
 #include "Image.h"
 #include <utility>
+#include <variant>
 
 class Texture {
 public:
@@ -11,12 +12,27 @@ public:
     {
     }
 
-    vk::Image GetImage() const { return image.getImage(); }
+    Texture(vk::Image borrowedImage, vk::raii::ImageView&& imageView)
+        : image(borrowedImage), imageView(std::move(imageView))
+    {
+    }
+
+    Texture(Texture&&) noexcept = default;
+    Texture& operator=(Texture&&) = delete;
+
+    vk::Image GetImage() const
+    {
+        if (const auto* ownedImage = std::get_if<Image>(&image))
+        {
+            return ownedImage->getImage();
+        }
+        return std::get<vk::Image>(image);
+    }
     vk::ImageView GetImageView() const { return *imageView; }
     vk::Sampler GetSampler() const { return *sampler; }
 
 private:
-    Image image;
+    std::variant<Image, vk::Image> image;
     vk::raii::ImageView imageView;
-    vk::raii::Sampler sampler;
+    vk::raii::Sampler sampler = nullptr;
 };

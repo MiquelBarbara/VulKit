@@ -78,7 +78,9 @@ private:
     }
     static GLFWwindow* createWindow() {
         if (!glfwInit())
+        {
             throw std::runtime_error("failed to initialize GLFW");
+        }
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
         glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
         auto* window = glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", nullptr, nullptr);
@@ -112,17 +114,13 @@ private:
 
     void createSwapChainResources()
     {
-        assert(swapChainImageViews.empty() && renderFinishedSemaphores.empty());
+        assert(renderFinishedSemaphores.empty());
 
         swapChain.emplace(gpu, m_window.get());
-        swapChainImages = swapChain->getSwapChain().getImages();
-        const vk::Format colorFormat = swapChain->getSwapChainSurfaceFormat().format;
-
-        swapChainImageViews.reserve(swapChainImages.size());
-        renderFinishedSemaphores.reserve(swapChainImages.size());
-        for (vk::Image image : swapChainImages)
+        const auto imageCount = swapChain->getTextures().size();
+        renderFinishedSemaphores.reserve(imageCount);
+        for (size_t i = 0; i < imageCount; ++i)
         {
-            swapChainImageViews.emplace_back(gpu.createImageView(image, colorFormat, vk::ImageAspectFlagBits::eColor, 1));
             renderFinishedSemaphores.emplace_back(gpu.Logic(), vk::SemaphoreCreateInfo());
         }
     }
@@ -255,12 +253,13 @@ private:
     void recordCommandBuffer(uint32_t imageIndex)
     {
         const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
+        const Texture& swapChainTexture = swapChain->getTextures()[imageIndex];
         auto& commandBuffer = commandBuffers[frameIndex];
         commandBuffer.begin({});
 
         // Before starting rendering, transition the swapchain image to vk::ImageLayout::eColorAttachmentOptimal
         transition_image_layout(
-            swapChainImages[imageIndex],
+            swapChainTexture.GetImage(),
             vk::ImageLayout::eUndefined,
             vk::ImageLayout::eColorAttachmentOptimal,
             {},                                                        // srcAccessMask (no need to wait for previous operations)
@@ -282,7 +281,7 @@ private:
 
         // Transition the multisampled color image to vk::ImageLayout::eColorAttachmentOptimal
         transition_image_layout(
-            colorImage->getImage(),
+            colorTexture->GetImage(),
             vk::ImageLayout::eUndefined,
             vk::ImageLayout::eColorAttachmentOptimal,
             vk::AccessFlagBits2::eColorAttachmentWrite,
@@ -296,10 +295,10 @@ private:
 
         // Color attachment (multisampled) with resolve attachment
         vk::RenderingAttachmentInfo colorAttachment = {
-            .imageView = colorImageView,
+            .imageView = colorTexture->GetImageView(),
             .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
             .resolveMode = vk::ResolveModeFlagBits::eAverage,
-            .resolveImageView = swapChainImageViews[imageIndex],
+            .resolveImageView = swapChainTexture.GetImageView(),
             .resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal,
             .loadOp = vk::AttachmentLoadOp::eClear,
             .storeOp = vk::AttachmentStoreOp::eStore,
@@ -335,7 +334,7 @@ private:
 
         // After rendering, transition the swapchain image to vk::ImageLayout::ePresentSrcKHR
         transition_image_layout(
-            swapChainImages[imageIndex],
+            swapChainTexture.GetImage(),
             vk::ImageLayout::eColorAttachmentOptimal,
             vk::ImageLayout::ePresentSrcKHR,
             vk::AccessFlagBits2::eColorAttachmentWrite,             // srcAccessMask
@@ -463,16 +462,8 @@ private:
         const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
         const vk::Format colorFormat = swapChain->getSwapChainSurfaceFormat().format;
 
-        colorImageView = nullptr;
-        colorImage.emplace(gpu, swapChainExtent.width,
-            swapChainExtent.height,
-            1,
-            msaaSamples,
-            colorFormat,
-            vk::ImageTiling::eOptimal,
-            vk::ImageUsageFlagBits::eTransientAttachment | vk::ImageUsageFlagBits::eColorAttachment,
-            vk::MemoryPropertyFlagBits::eDeviceLocal);
-        colorImageView = gpu.createImageView(colorImage->getImage(), colorFormat, vk::ImageAspectFlagBits::eColor, 1);
+        colorTexture.reset();
+        colorTexture.emplace(gpu.createColorTexture(swapChainExtent, colorFormat, msaaSamples));
     }
 
     void createDepthResources()
@@ -638,8 +629,6 @@ private:
 
         gpu.Logic().waitIdle();
         renderFinishedSemaphores.clear();
-        swapChainImageViews.clear();
-        swapChainImages.clear();
         createSwapChainResources();
         createColorResources();
         createDepthResources();
@@ -659,8 +648,6 @@ private:
 
     // Swap chain related members
     std::optional<SwapChain> swapChain;
-    std::vector<vk::Image> swapChainImages;
-    std::vector<vk::raii::ImageView> swapChainImageViews;
 
     vk::raii::DescriptorSetLayout descriptorSetLayout = nullptr;
     vk::raii::PipelineLayout pipelineLayout = nullptr;
@@ -691,8 +678,7 @@ private:
     std::optional<Texture> depthTexture;
 
     //Multisampling
-    std::optional<Image>   colorImage;
-    vk::raii::ImageView    colorImageView = nullptr;
+    std::optional<Texture> colorTexture;
 };
 
 int main()
