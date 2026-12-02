@@ -1,11 +1,12 @@
 #include "VulkanDevice.h"
+#include "SwapChain.h"
 #include <memory>
 #include <iostream>
 #include <stdexcept>
 #include <map>
 #include <cstdint> // Necessary for uint32_t
-#include <limits> // Necessary for std::numeric_limits
-#include <algorithm> // Necessary for std::clamp
+#include <algorithm>
+#include <optional>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
@@ -106,84 +107,18 @@ private:
         return vk::SampleCountFlagBits::e1;
     }
 
-    vk::SurfaceFormatKHR chooseSwapSurfaceFormat(const std::vector<vk::SurfaceFormatKHR>& availableFormats) {
-        const auto formatIt = std::ranges::find_if(
-            availableFormats,
-            [](const auto& format) { return format.format == vk::Format::eB8G8R8A8Srgb && format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear; });
-        return formatIt != availableFormats.end() ? *formatIt : availableFormats[0];
-    }
-
-    vk::PresentModeKHR chooseSwapPresentMode(std::vector<vk::PresentModeKHR> const& availablePresentModes)
-    {
-        assert(std::ranges::any_of(availablePresentModes, [](auto presentMode) { return presentMode == vk::PresentModeKHR::eFifo; }));
-        return std::ranges::any_of(availablePresentModes,
-            [](const vk::PresentModeKHR value) { return vk::PresentModeKHR::eMailbox == value; }) ?
-            vk::PresentModeKHR::eMailbox :
-            vk::PresentModeKHR::eFifo;
-    }
-
-    vk::Extent2D chooseSwapExtent(vk::SurfaceCapabilitiesKHR const& capabilities)
-    {
-        // currentExtent is only set to the special "undefined" value described above
-        // when the window manager lets us choose the extent ourselves; any other value
-        // means the surface already dictates a fixed extent that we must use as-is.
-        if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
-        {
-            return capabilities.currentExtent;
-        }
-        int width, height;
-        glfwGetFramebufferSize(m_window.get(), &width, &height);
-
-        return {
-            std::clamp<uint32_t>(width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
-            std::clamp<uint32_t>(height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height)
-        };
-    }
-
-    uint32_t chooseSwapMinImageCount(vk::SurfaceCapabilitiesKHR const& surfaceCapabilities)
-    {
-        auto minImageCount = std::max(3u, surfaceCapabilities.minImageCount);
-        if ((0 < surfaceCapabilities.maxImageCount) && (surfaceCapabilities.maxImageCount < minImageCount))
-        {
-            minImageCount = surfaceCapabilities.maxImageCount;
-        }
-        return minImageCount;
-    }
-
-    void createSwapChain() {
-        vk::SurfaceCapabilitiesKHR surfaceCapabilities = gpu.Physical().getSurfaceCapabilitiesKHR(gpu.Surface());
-        swapChainExtent = chooseSwapExtent(surfaceCapabilities);
-        uint32_t minImageCount = chooseSwapMinImageCount(surfaceCapabilities);
-
-        std::vector<vk::SurfaceFormatKHR> availableFormats = gpu.Physical().getSurfaceFormatsKHR(gpu.Surface());
-        swapChainSurfaceFormat = chooseSwapSurfaceFormat(availableFormats);
-
-        std::vector<vk::PresentModeKHR> availablePresentModes = gpu.Physical().getSurfacePresentModesKHR(gpu.Surface());
-
-        vk::SwapchainCreateInfoKHR swapChainCreateInfo{.surface = gpu.Surface(),
-                                               .minImageCount = minImageCount,
-                                               .imageFormat = swapChainSurfaceFormat.format,
-                                               .imageColorSpace = swapChainSurfaceFormat.colorSpace,
-                                               .imageExtent = swapChainExtent,
-                                               .imageArrayLayers = 1,
-                                               .imageUsage = vk::ImageUsageFlagBits::eColorAttachment,
-                                               .imageSharingMode = vk::SharingMode::eExclusive,
-                                               .preTransform = surfaceCapabilities.currentTransform,
-                                               .compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
-                                               .presentMode = chooseSwapPresentMode(availablePresentModes),
-                                               .clipped = true };
-        swapChain = vk::raii::SwapchainKHR(gpu.Logic(), swapChainCreateInfo);
-        swapChainImages = swapChain.getImages();
-    }
-
-    void createImageViews()
+    void createSwapChainResources()
     {
         assert(swapChainImageViews.empty());
 
+        swapChain.emplace(gpu, m_window.get());
+        swapChainImages = swapChain->getSwapChain().getImages();
+        const vk::Format colorFormat = swapChain->getSwapChainSurfaceFormat().format;
+
         swapChainImageViews.reserve(swapChainImages.size());
-        for (auto& image : swapChainImages)
+        for (vk::Image image : swapChainImages)
         {
-			swapChainImageViews.emplace_back(createImageView(image, swapChainSurfaceFormat.format, vk::ImageAspectFlagBits::eColor, 1));
+            swapChainImageViews.emplace_back(createImageView(image, colorFormat, vk::ImageAspectFlagBits::eColor, 1));
         }
     }
 
@@ -196,8 +131,8 @@ private:
 
     void createGraphicsPipeline() {
         vk::raii::ShaderModule shaderModule = createShaderModule(readFile("shaders/slang.spv"));
-        vk::PipelineShaderStageCreateInfo vertShaderStageInfo{ .stage = vk::ShaderStageFlagBits::eVertex, .module = shaderModule,  .pName = "vertMain" };
-        vk::PipelineShaderStageCreateInfo fragShaderStageInfo{ .stage = vk::ShaderStageFlagBits::eFragment, .module = shaderModule, .pName = "fragMain" };
+        vk::PipelineShaderStageCreateInfo vertShaderStageInfo{ .stage = vk::ShaderStageFlagBits::eVertex, .module = *shaderModule, .pName = "vertMain" };
+        vk::PipelineShaderStageCreateInfo fragShaderStageInfo{ .stage = vk::ShaderStageFlagBits::eFragment, .module = *shaderModule, .pName = "fragMain" };
         vk::PipelineShaderStageCreateInfo shaderStages[] = { vertShaderStageInfo, fragShaderStageInfo };
 
         auto                                     bindingDescription = Vertex::getBindingDescription();
@@ -243,7 +178,7 @@ private:
 
         pipelineLayout = vk::raii::PipelineLayout(gpu.Logic(), pipelineLayoutInfo);
 
-        vk::PipelineRenderingCreateInfo pipelineRenderingCreateInfo{ .colorAttachmentCount = 1, .pColorAttachmentFormats = &swapChainSurfaceFormat.format };
+        const vk::Format colorFormat = swapChain->getSwapChainSurfaceFormat().format;
 
         vk::StructureChain<vk::GraphicsPipelineCreateInfo, vk::PipelineRenderingCreateInfo> pipelineCreateInfoChain = {
         {
@@ -259,7 +194,7 @@ private:
                  .pDynamicState = &dynamicState,
                  .layout = pipelineLayout,
                  .renderPass = nullptr},
-                {.colorAttachmentCount = 1, .pColorAttachmentFormats = &swapChainSurfaceFormat.format, .depthAttachmentFormat = depthFormat} };
+                {.colorAttachmentCount = 1, .pColorAttachmentFormats = &colorFormat, .depthAttachmentFormat = depthFormat} };
 
         graphicsPipeline = vk::raii::Pipeline(gpu.Logic(), nullptr, pipelineCreateInfoChain.get<vk::GraphicsPipelineCreateInfo>());
 
@@ -314,6 +249,7 @@ private:
 
     void recordCommandBuffer(uint32_t imageIndex)
     {
+        const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
         auto& commandBuffer = commandBuffers[frameIndex];
         commandBuffer.begin({});
 
@@ -767,7 +703,8 @@ private:
 
     void createColorResources()
     {
-        vk::Format colorFormat = swapChainSurfaceFormat.format;
+        const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
+        const vk::Format colorFormat = swapChain->getSwapChainSurfaceFormat().format;
 
         std::tie(colorImage, colorImageMemory) = createImage(swapChainExtent.width,
             swapChainExtent.height,
@@ -782,6 +719,7 @@ private:
 
     void createDepthResources()
     {
+        const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
         vk::Format depthFormat = findDepthFormat();
         std::tie(depthImage, depthImageMemory) = createImage(swapChainExtent.width, swapChainExtent.height, 1, msaaSamples, depthFormat, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
         depthImageView = createImageView(depthImage, depthFormat, vk::ImageAspectFlagBits::eDepth, 1);
@@ -831,8 +769,7 @@ private:
 
     void initVulkan() {
         msaaSamples = getMaxUsableSampleCount();
-        createSwapChain();
-        createImageViews();
+        createSwapChainResources();
         createDescriptorSetLayout();
         depthFormat = findDepthFormat();
         createGraphicsPipeline();
@@ -856,6 +793,7 @@ private:
     {
         static auto startTime = std::chrono::high_resolution_clock::now();
 
+        const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
         auto currentTime = std::chrono::high_resolution_clock::now();
         float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
         
@@ -875,7 +813,8 @@ private:
             throw std::runtime_error("failed to wait for fence!");
         }
 
-        auto [result, imageIndex] = swapChain.acquireNextImage(UINT64_MAX, *presentCompleteSemaphores[frameIndex], nullptr);
+        const auto& swapChainHandle = swapChain->getSwapChain();
+        auto [result, imageIndex] = swapChainHandle.acquireNextImage(UINT64_MAX, *presentCompleteSemaphores[frameIndex], nullptr);
 
         if (result == vk::Result::eErrorOutOfDateKHR)
         {
@@ -915,7 +854,7 @@ private:
         const vk::PresentInfoKHR presentInfoKHR{.waitSemaphoreCount = 1,
                                                 .pWaitSemaphores = &*renderFinishedSemaphores[imageIndex],
                                                 .swapchainCount = 1,
-                                                .pSwapchains = &*swapChain,
+                                                .pSwapchains = &*swapChainHandle,
                                                 .pImageIndices = &imageIndex };
         result = gpu.Queue().presentKHR(presentInfoKHR);
         if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR || framebufferResized)
@@ -928,12 +867,6 @@ private:
             // There are no other success codes than eSuccess; on any error code, presentKHR already threw an exception.
             assert(result == vk::Result::eSuccess);
         }
-    }
-
-    void cleanupSwapChain()
-    {
-        swapChainImageViews.clear();
-        swapChain = nullptr;
     }
 
     void recreateSwapChain()
@@ -949,9 +882,9 @@ private:
         }
 
         gpu.Logic().waitIdle();
-        cleanupSwapChain();
-        createSwapChain();
-        createImageViews();
+        swapChainImageViews.clear();
+        swapChainImages.clear();
+        createSwapChainResources();
         createColorResources();
         createDepthResources();
     }
@@ -968,12 +901,9 @@ private:
     Device gpu{m_window.get()};
     vk::SampleCountFlagBits msaaSamples = vk::SampleCountFlagBits::e1;
 
-	// Swap chain related members
-	vk::Extent2D swapChainExtent;
-	vk::SurfaceFormatKHR swapChainSurfaceFormat;
-    vk::raii::SwapchainKHR swapChain = nullptr;
+    // Swap chain related members
+    std::optional<SwapChain> swapChain;
     std::vector<vk::Image> swapChainImages;
-
     std::vector<vk::raii::ImageView> swapChainImageViews;
 
     vk::raii::DescriptorSetLayout descriptorSetLayout = nullptr;

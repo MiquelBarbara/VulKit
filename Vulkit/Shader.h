@@ -1,11 +1,11 @@
 #pragma once
-#include "VulkanCommon.h"
+#include "VulkanDevice.h"
 #include <fstream>
 
 // Shader resource
 class Shader {
 private:
-    vk::ShaderModule shaderModule;
+    vk::raii::ShaderModule shaderModule = nullptr;
     vk::ShaderStageFlagBits stage;
 
 public:
@@ -16,7 +16,7 @@ public:
 
     }
 
-    bool Load() {
+    bool Load(const Device& device) {
         // Determine file extension based on shader stage
         std::string extension;
         switch (stage) {
@@ -36,13 +36,13 @@ public:
         }
 
         // Create shader module
-        CreateShaderModule(shaderCode);
+        CreateShaderModule(device, shaderCode);
 
         return true;
     }
 
     // Getters for Vulkan resources
-    vk::ShaderModule GetShaderModule() const { return shaderModule; }
+    vk::ShaderModule GetShaderModule() const { return *shaderModule; }
     vk::ShaderStageFlagBits GetStage() const { return stage; }
 
 private:
@@ -52,7 +52,7 @@ private:
         if (!file.is_open()) {
             throw std::runtime_error("failed to open file!");
         }
-        std::vector<char> buffer(file.tellg());
+        buffer.resize(static_cast<std::size_t>(file.tellg()));
         file.seekg(0, std::ios::beg);
         file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         file.close();
@@ -60,15 +60,8 @@ private:
         return true;
     }
 
-    void CreateShaderModule(const std::vector<char>& code) {
+    void CreateShaderModule(const Device& device, const std::vector<char>& code) {
         vk::ShaderModuleCreateInfo createInfo{ .codeSize = code.size() * sizeof(char), .pCode = reinterpret_cast<const uint32_t*>(code.data()) };
-        vk::raii::ShaderModule shaderModule{ device, createInfo };
-        this->shaderModule = shaderModule;
-    }
-
-    vk::Device GetDevice() {
-        // Get device from somewhere (e.g., singleton or parameter)
-        // ...
-        return vk::Device(); // Placeholder
+        shaderModule = vk::raii::ShaderModule(device.Logic(), createInfo);
     }
 };

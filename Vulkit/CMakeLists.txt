@@ -3,6 +3,8 @@ project(VulKit LANGUAGES CXX)
 find_package(Vulkan 1.4.335 REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
+find_path(STB_INCLUDE_DIR NAMES stb_image.h REQUIRED)
+find_path(TINYOBJLOADER_INCLUDE_DIR NAMES tiny_obj_loader.h REQUIRED)
 
 find_program(SLANGC_EXECUTABLE
     NAMES slangc
@@ -38,10 +40,17 @@ add_slang_shader_target(VulKitShaders
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/slang.spv"
 )
 
-add_executable(VulKit main.cpp VulkanDevice.cpp)
+add_executable(VulKit main.cpp SwapChain.cpp VulkanDevice.cpp)
 add_dependencies(VulKit VulKitShaders)
 target_compile_features(VulKit PRIVATE cxx_std_20)
+target_include_directories(VulKit PRIVATE "${STB_INCLUDE_DIR}" "${TINYOBJLOADER_INCLUDE_DIR}")
 target_link_libraries(VulKit PRIVATE Vulkan::Vulkan glfw glm::glm)
+
+# Keep debug symbols in the object files to avoid the compiler PDB server.
+if(MSVC AND NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
+    set_property(TARGET VulKit PROPERTY MSVC_DEBUG_INFORMATION_FORMAT
+        "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+endif()
 
 # readFile("shaders/slang.spv") is relative to the process working directory.
 set_target_properties(VulKit PROPERTIES
