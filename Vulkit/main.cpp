@@ -28,7 +28,7 @@ const std::string  TEXTURE_PATH = "textures/viking_room.png";
 #include <chrono>
 
 #include "Vertex.h"
-#include "VertexBuffer.h"
+#include "Buffer.h"
 #include "Mesh.h"
 
 struct UniformBufferObject
@@ -320,11 +320,11 @@ private:
         commandBuffer.setViewport(0, vk::Viewport(0.0f, static_cast<float>(swapChainExtent.height), static_cast<float>(swapChainExtent.width), -static_cast<float>(swapChainExtent.height), 0.0f, 1.0f));
         commandBuffer.setScissor(0, vk::Rect2D(vk::Offset2D(0, 0), swapChainExtent));
 
-        commandBuffer.bindVertexBuffers(0, *vertexBuffer, { 0 });
-        commandBuffer.bindIndexBuffer(*indexBuffer, 0, vk::IndexTypeValue<decltype(indices)::value_type>::value);
+        commandBuffer.bindVertexBuffers(0, mesh->getVertexBuffer(), { 0 });
+        commandBuffer.bindIndexBuffer(mesh->getIndexBuffer(), 0, mesh->getIndexType());
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout, 0, *descriptorSets[frameIndex], nullptr);
 
-        commandBuffer.drawIndexed(static_cast<uint32_t>(indices.size()), 1, 0, 0, 0);
+        commandBuffer.drawIndexed(mesh->getIndexCount(), 1, 0, 0, 0);
 
         commandBuffer.endRendering();
 
@@ -370,33 +370,18 @@ private:
         return { std::move(buffer), std::move(bufferMemory) };
     }
 
-    void createVertexBuffer() {
-        vk::DeviceSize bufferSize = sizeof(vertices[0]) * vertices.size();
-
-        auto [stagingBuffer, stagingBufferMemory] = createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferSrc, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
-
-        void* dataStaging = stagingBufferMemory.mapMemory(0, bufferSize);
-        memcpy(dataStaging, vertices.data(), bufferSize);
-        stagingBufferMemory.unmapMemory();
-
-        std::tie(vertexBuffer, vertexBufferMemory) = createBuffer(bufferSize, vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal);
-
-        copyBuffer(stagingBuffer, vertexBuffer, bufferSize);
-    }
-
-    void createIndexBuffer()
+    Buffer uploadMeshBuffer(const void* data, vk::DeviceSize size, vk::BufferUsageFlags usage)
     {
-        vk::DeviceSize bufferSize = sizeof(indices[0]) * indices.size();
+        Buffer stagingBuffer(gpu, size, vk::BufferUsageFlagBits::eTransferSrc,
+            vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+        void* mappedData = stagingBuffer.mapMemory(0, size);
+        memcpy(mappedData, data, size);
+        stagingBuffer.unmapMemory();
 
-        auto [stagingBuffer, stagingBufferMemory] = createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferSrc, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
-
-        void* data = stagingBufferMemory.mapMemory(0, bufferSize);
-        memcpy(data, indices.data(), bufferSize);
-        stagingBufferMemory.unmapMemory();
-
-        std::tie(indexBuffer, indexBufferMemory) = createBuffer(bufferSize, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal);
-
-        copyBuffer(stagingBuffer, indexBuffer, bufferSize);
+        Buffer buffer(gpu, size, usage | vk::BufferUsageFlagBits::eTransferDst,
+            vk::MemoryPropertyFlagBits::eDeviceLocal);
+        copyBuffer(stagingBuffer.getBuffer(), buffer.getBuffer(), size);
+        return buffer;
     }
 
     void createDescriptorSetLayout() {
@@ -528,10 +513,10 @@ private:
         commandBuffer.copyBufferToImage(buffer, image, vk::ImageLayout::eTransferDstOptimal, region);
     }
 
-    void copyBuffer(vk::raii::Buffer& srcBuffer, vk::raii::Buffer& dstBuffer, vk::DeviceSize size)
+    void copyBuffer(vk::Buffer srcBuffer, vk::Buffer dstBuffer, vk::DeviceSize size)
     {
         vk::raii::CommandBuffer commandCopyBuffer = beginSingleTimeCommands();
-        commandCopyBuffer.copyBuffer(*srcBuffer, *dstBuffer, vk::BufferCopy{ .size = size });
+        commandCopyBuffer.copyBuffer(srcBuffer, dstBuffer, vk::BufferCopy{ .size = size });
         endSingleTimeCommands(std::move(commandCopyBuffer));
     }
 
@@ -736,6 +721,8 @@ private:
             throw std::runtime_error(warn + err);
         }
         std::unordered_map<Vertex, uint32_t> uniqueVertices{};
+        std::vector<Vertex> vertices;
+        std::vector<uint32_t> indices;
 
         for (const auto& shape : shapes)
         {
@@ -765,6 +752,18 @@ private:
                 indices.push_back(it->second);
             }
         }
+
+        if (indices.empty())
+        {
+            throw std::runtime_error("model contains no mesh indices");
+        }
+
+        auto vertexBuffer = uploadMeshBuffer(vertices.data(), sizeof(Vertex) * vertices.size(),
+            vk::BufferUsageFlagBits::eVertexBuffer);
+        auto indexBuffer = uploadMeshBuffer(indices.data(), sizeof(uint32_t) * indices.size(),
+            vk::BufferUsageFlagBits::eIndexBuffer);
+        mesh.emplace(std::move(vertexBuffer), std::move(indexBuffer),
+            static_cast<uint32_t>(indices.size()), vk::IndexTypeValue<decltype(indices)::value_type>::value);
 	}
 
     void initVulkan() {
@@ -780,8 +779,6 @@ private:
         createTextureImageView();
         createTextureSampler();
         loadModel();
-        createVertexBuffer();
-        createIndexBuffer();
         createUniformBuffers();
         createDescriptorPool();
         createDescriptorSets();
@@ -921,13 +918,7 @@ private:
 
     bool framebufferResized = false;
 
-	// Mesh related members
-    std::vector<Vertex>    vertices;
-    std::vector<uint32_t>  indices;
-    vk::raii::Buffer       vertexBuffer = nullptr;
-    vk::raii::DeviceMemory vertexBufferMemory = nullptr;
-    vk::raii::Buffer       indexBuffer = nullptr;
-    vk::raii::DeviceMemory indexBufferMemory = nullptr;
+    std::optional<Mesh> mesh;
 
     std::vector<vk::raii::Buffer>       uniformBuffers;
     std::vector<vk::raii::DeviceMemory> uniformBuffersMemory;
