@@ -6,6 +6,7 @@
 #include <map>
 #include <cstdint> // Necessary for uint32_t
 #include <algorithm>
+#include <bit>
 #include <optional>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -547,12 +548,15 @@ private:
         int32_t                  texHeight,
         uint32_t                 mipLevels)
     {
-        // Check if image format supports linear blit-ing
-        vk::FormatProperties formatProperties = gpu.Physical().getFormatProperties(imageFormat);
-
-        if (!(formatProperties.optimalTilingFeatures & vk::FormatFeatureFlagBits::eSampledImageFilterLinear))
+        if (mipLevels > 1)
         {
-            throw std::runtime_error("texture image format does not support linear blitting!");
+            const auto requiredFeatures = vk::FormatFeatureFlagBits::eBlitSrc
+                | vk::FormatFeatureFlagBits::eBlitDst | vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
+            const auto features = gpu.Physical().getFormatProperties(imageFormat).optimalTilingFeatures;
+            if ((features & requiredFeatures) != requiredFeatures)
+            {
+                throw std::runtime_error("texture image format does not support linear blitting!");
+            }
         }
 
         vk::ImageMemoryBarrier barrier = {.srcAccessMask = vk::AccessFlagBits::eTransferWrite,
@@ -584,7 +588,6 @@ private:
 
             commandBuffer.blitImage(image, vk::ImageLayout::eTransferSrcOptimal, image, vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eLinear);
 
-            barrier.subresourceRange.baseMipLevel = mipLevels - 1;
             barrier.oldLayout = vk::ImageLayout::eTransferSrcOptimal;
             barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
             barrier.srcAccessMask = vk::AccessFlagBits::eTransferRead;
@@ -601,35 +604,49 @@ private:
                 mipHeight /= 2;
             }
         }
+
+        barrier.subresourceRange.baseMipLevel = mipLevels - 1;
+        barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+        barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+        commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier);
     }
 
     void createTextureImage()
     {
-        int texWidth, texHeight, texChannels;
-        stbi_uc* pixels = stbi_load(TEXTURE_PATH.c_str(), &texWidth, &texHeight, &texChannels, STBI_rgb_alpha);
-        mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(texWidth, texHeight)))) + 1;
-
-        vk::DeviceSize imageSize = texWidth * texHeight * 4;
-
-        if (!pixels)
+        int texWidth = 0;
+        int texHeight = 0;
+        std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+            stbi_load(TEXTURE_PATH.c_str(), &texWidth, &texHeight, nullptr, STBI_rgb_alpha),
+            &stbi_image_free);
+        if (!pixels || texWidth <= 0 || texHeight <= 0)
         {
-            throw std::runtime_error("failed to load texture image!");
+            throw std::runtime_error("failed to load texture image: " + TEXTURE_PATH);
         }
+
+        mipLevels = std::bit_width(static_cast<uint32_t>(std::max(texWidth, texHeight)));
+        const vk::DeviceSize imageSize = static_cast<vk::DeviceSize>(texWidth) * texHeight * STBI_rgb_alpha;
 
         auto [stagingBuffer, stagingBufferMemory] = createBuffer(imageSize, vk::BufferUsageFlagBits::eTransferSrc, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
         void* data = stagingBufferMemory.mapMemory(0, imageSize);
-        memcpy(data, pixels, imageSize);
+        memcpy(data, pixels.get(), imageSize);
         stagingBufferMemory.unmapMemory();
-        stbi_image_free(pixels);
+        pixels.reset();
 
-        std::tie(textureImage, textureImageMemory) = createImage(texWidth, texHeight, mipLevels, vk::SampleCountFlagBits::e1, vk::Format::eR8G8B8A8Srgb, vk::ImageTiling::eOptimal,
-                                                                    vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+        constexpr auto textureFormat = vk::Format::eR8G8B8A8Srgb;
+        auto usage = vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled;
+        if (mipLevels > 1)
+        {
+            usage |= vk::ImageUsageFlagBits::eTransferSrc;
+        }
+        std::tie(textureImage, textureImageMemory) = createImage(texWidth, texHeight, mipLevels, vk::SampleCountFlagBits::e1, textureFormat, vk::ImageTiling::eOptimal,
+                                                                    usage,
                                                                     vk::MemoryPropertyFlagBits::eDeviceLocal);
         vk::raii::CommandBuffer commandBuffer = beginSingleTimeCommands();
         transitionImageLayout(commandBuffer, textureImage, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, mipLevels);
         copyBufferToImage(commandBuffer, stagingBuffer, textureImage, static_cast<uint32_t>(texWidth), static_cast<uint32_t>(texHeight));
-        //transitionImageLayout(commandBuffer, textureImage, vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal);
-        generateMipmaps(commandBuffer, textureImage, vk::Format::eR8G8B8A8Srgb, texWidth, texHeight, mipLevels);
+        generateMipmaps(commandBuffer, textureImage, textureFormat, texWidth, texHeight, mipLevels);
 
         endSingleTimeCommands(std::move(commandBuffer));
     }
