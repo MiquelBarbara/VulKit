@@ -31,6 +31,7 @@ const std::string  TEXTURE_PATH = "textures/viking_room.png";
 #include "Vertex.h"
 #include "Buffer.h"
 #include "Mesh.h"
+#include "Texture.h"
 
 struct UniformBufferObject
 {
@@ -428,7 +429,9 @@ private:
         for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
         {
             vk::DescriptorBufferInfo bufferInfo{ .buffer = uniformBuffers[i], .offset = 0, .range = sizeof(UniformBufferObject) };
-            vk::DescriptorImageInfo  imageInfo{ .sampler = textureSampler, .imageView = textureImageView, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
+            vk::DescriptorImageInfo imageInfo{ .sampler = texture->GetSampler(),
+                                              .imageView = texture->GetImageView(),
+                                              .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
             std::array<vk::WriteDescriptorSet, 2> descriptorWrites{ {{.dstSet = descriptorSets[i],
                                                                      .dstBinding = 0,
                                                                      .dstArrayElement = 0,
@@ -470,7 +473,7 @@ private:
         return { std::move(image), std::move(imageMemory) };
     }
 
-    void transitionImageLayout(vk::raii::CommandBuffer& commandBuffer, const vk::raii::Image& image, vk::ImageLayout oldLayout, vk::ImageLayout newLayout, uint32_t mipLevels) {
+    void transitionImageLayout(vk::raii::CommandBuffer& commandBuffer, vk::Image image, vk::ImageLayout oldLayout, vk::ImageLayout newLayout, uint32_t mipLevels) {
         vk::ImageMemoryBarrier barrier{.oldLayout = oldLayout,
                                        .newLayout = newLayout,
                                        .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
@@ -504,7 +507,7 @@ private:
         commandBuffer.pipelineBarrier(sourceStage, destinationStage, {}, {}, nullptr, barrier);
     }
 
-    void copyBufferToImage(vk::raii::CommandBuffer& commandBuffer, const vk::raii::Buffer& buffer, vk::raii::Image& image, uint32_t width, uint32_t height) {
+    void copyBufferToImage(vk::raii::CommandBuffer& commandBuffer, const vk::raii::Buffer& buffer, vk::Image image, uint32_t width, uint32_t height) {
         vk::BufferImageCopy region{.bufferOffset = 0,
                                    .bufferRowLength = 0,
                                    .bufferImageHeight = 0,
@@ -542,7 +545,7 @@ private:
     }
 
     void generateMipmaps(vk::raii::CommandBuffer& commandBuffer,
-        vk::raii::Image& image,
+        vk::Image                image,
         vk::Format               imageFormat,
         int32_t                  texWidth,
         int32_t                  texHeight,
@@ -613,7 +616,7 @@ private:
         commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier);
     }
 
-    void createTextureImage()
+    void createTexture()
     {
         int texWidth = 0;
         int texHeight = 0;
@@ -625,7 +628,9 @@ private:
             throw std::runtime_error("failed to load texture image: " + TEXTURE_PATH);
         }
 
-        mipLevels = std::bit_width(static_cast<uint32_t>(std::max(texWidth, texHeight)));
+        const auto width = static_cast<uint32_t>(texWidth);
+        const auto height = static_cast<uint32_t>(texHeight);
+        const uint32_t mipLevels = std::bit_width(std::max(width, height));
         const vk::DeviceSize imageSize = static_cast<vk::DeviceSize>(texWidth) * texHeight * STBI_rgb_alpha;
 
         auto [stagingBuffer, stagingBufferMemory] = createBuffer(imageSize, vk::BufferUsageFlagBits::eTransferSrc, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
@@ -640,15 +645,19 @@ private:
         {
             usage |= vk::ImageUsageFlagBits::eTransferSrc;
         }
-        std::tie(textureImage, textureImageMemory) = createImage(texWidth, texHeight, mipLevels, vk::SampleCountFlagBits::e1, textureFormat, vk::ImageTiling::eOptimal,
-                                                                    usage,
-                                                                    vk::MemoryPropertyFlagBits::eDeviceLocal);
+        Image image(gpu, width, height, mipLevels, vk::SampleCountFlagBits::e1,
+            textureFormat, vk::ImageTiling::eOptimal, usage, vk::MemoryPropertyFlagBits::eDeviceLocal);
+        const vk::Image imageHandle = image.getImage();
         vk::raii::CommandBuffer commandBuffer = beginSingleTimeCommands();
-        transitionImageLayout(commandBuffer, textureImage, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, mipLevels);
-        copyBufferToImage(commandBuffer, stagingBuffer, textureImage, static_cast<uint32_t>(texWidth), static_cast<uint32_t>(texHeight));
-        generateMipmaps(commandBuffer, textureImage, textureFormat, texWidth, texHeight, mipLevels);
+        transitionImageLayout(commandBuffer, imageHandle, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, mipLevels);
+        copyBufferToImage(commandBuffer, stagingBuffer, imageHandle, width, height);
+        generateMipmaps(commandBuffer, imageHandle, textureFormat, texWidth, texHeight, mipLevels);
 
         endSingleTimeCommands(std::move(commandBuffer));
+
+        auto imageView = createImageView(imageHandle, textureFormat, vk::ImageAspectFlagBits::eColor, mipLevels);
+        auto sampler = createTextureSampler();
+        texture.emplace(std::move(image), std::move(imageView), std::move(sampler));
     }
 
     vk::raii::ImageView createImageView(vk::Image image, vk::Format format, vk::ImageAspectFlags aspectFlags, uint32_t mipLevels)
@@ -661,11 +670,7 @@ private:
         return vk::raii::ImageView(gpu.Logic(), viewInfo);
     }
 
-    void createTextureImageView() {
-        textureImageView = createImageView(textureImage, vk::Format::eR8G8B8A8Srgb, vk::ImageAspectFlagBits::eColor, mipLevels);
-    }
-      
-    void createTextureSampler() {
+    vk::raii::Sampler createTextureSampler() {
         vk::PhysicalDeviceProperties properties = gpu.Physical().getProperties();
         vk::SamplerCreateInfo        samplerInfo{
             .magFilter = vk::Filter::eLinear,
@@ -681,7 +686,7 @@ private:
             .compareOp = vk::CompareOp::eAlways,
             .minLod = 0.0f,
             .maxLod = vk::LodClampNone };
-        textureSampler = vk::raii::Sampler(gpu.Logic(), samplerInfo);
+        return vk::raii::Sampler(gpu.Logic(), samplerInfo);
     }
 
     vk::Format findSupportedFormat(const std::vector<vk::Format>& candidates, vk::ImageTiling tiling, vk::FormatFeatureFlags features)
@@ -792,9 +797,7 @@ private:
         createCommandPool();
         createColorResources();
         createDepthResources();
-        createTextureImage();
-        createTextureImageView();
-        createTextureSampler();
+        createTexture();
         loadModel();
         createUniformBuffers();
         createDescriptorPool();
@@ -936,6 +939,7 @@ private:
     bool framebufferResized = false;
 
     std::optional<Mesh> mesh;
+    std::optional<Texture> texture;
 
     std::vector<vk::raii::Buffer>       uniformBuffers;
     std::vector<vk::raii::DeviceMemory> uniformBuffersMemory;
@@ -944,19 +948,11 @@ private:
     vk::raii::DescriptorPool descriptorPool = nullptr;
     std::vector<vk::raii::DescriptorSet> descriptorSets;
 
-	// Texture related members
-    vk::raii::Image        textureImage = nullptr;
-    uint32_t               mipLevels = 0;
-    vk::raii::DeviceMemory textureImageMemory = nullptr;
-    vk::raii::ImageView    textureImageView = nullptr;
-
     //Depth 
     vk::Format depthFormat = vk::Format::eUndefined;
     vk::raii::Image        depthImage = nullptr;
     vk::raii::DeviceMemory depthImageMemory = nullptr;
     vk::raii::ImageView    depthImageView = nullptr;
-
-    vk::raii::Sampler      textureSampler = nullptr;
 
     //Multisampling
     vk::raii::Image        colorImage = nullptr;

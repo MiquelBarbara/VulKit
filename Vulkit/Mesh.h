@@ -21,6 +21,6 @@ public:
 private:
     Buffer vertexBuffer;
     Buffer indexBuffer;
-    uint32_t indexCount;
+    uint32_t indexCount;    
     vk::IndexType indexType;
 };
