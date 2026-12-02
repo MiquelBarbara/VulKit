@@ -30,6 +30,7 @@ const std::string  TEXTURE_PATH = "textures/viking_room.png";
 
 #include "Vertex.h"
 #include "Buffer.h"
+#include "Image.h"
 #include "Mesh.h"
 #include "Texture.h"
 
@@ -268,7 +269,7 @@ private:
         );
 
         transition_image_layout(
-            *depthImage,
+            depthImage->getImage(),
             vk::ImageLayout::eUndefined,
             vk::ImageLayout::eDepthAttachmentOptimal,
             vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
@@ -279,7 +280,7 @@ private:
 
         // Transition the multisampled color image to vk::ImageLayout::eColorAttachmentOptimal
         transition_image_layout(
-            *colorImage,
+            colorImage->getImage(),
             vk::ImageLayout::eUndefined,
             vk::ImageLayout::eColorAttachmentOptimal,
             vk::AccessFlagBits2::eColorAttachmentWrite,
@@ -447,30 +448,6 @@ private:
             gpu.Logic().updateDescriptorSets(descriptorWrites, {});
 
         }
-    }
-
-    std::pair<vk::raii::Image, vk::raii::DeviceMemory> createImage(
-        uint32_t width, uint32_t height, uint32_t mipLevels, vk::SampleCountFlagBits numSamples, vk::Format format, vk::ImageTiling tiling, vk::ImageUsageFlags usage, vk::MemoryPropertyFlags properties)
-    {
-        vk::ImageCreateInfo imageInfo{.imageType = vk::ImageType::e2D,
-                                      .format = format,
-                                      .extent = {width, height, 1},
-                                      .mipLevels = mipLevels,
-                                      .arrayLayers = 1,
-                                      .samples = numSamples,
-                                      .tiling = tiling,
-                                      .usage = usage,
-                                      .sharingMode = vk::SharingMode::eExclusive };
-
-        vk::raii::Image image = vk::raii::Image(gpu.Logic(), imageInfo);
-
-        vk::MemoryRequirements memRequirements = image.getMemoryRequirements();
-        vk::MemoryAllocateInfo allocInfo{ .allocationSize = memRequirements.size,
-                                          .memoryTypeIndex = gpu.findMemoryType(memRequirements.memoryTypeBits, properties) };
-        vk::raii::DeviceMemory imageMemory = vk::raii::DeviceMemory(gpu.Logic(), allocInfo);
-        image.bindMemory(imageMemory, 0);
-
-        return { std::move(image), std::move(imageMemory) };
     }
 
     void transitionImageLayout(vk::raii::CommandBuffer& commandBuffer, vk::Image image, vk::ImageLayout oldLayout, vk::ImageLayout newLayout, uint32_t mipLevels) {
@@ -713,7 +690,8 @@ private:
         const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
         const vk::Format colorFormat = swapChain->getSwapChainSurfaceFormat().format;
 
-        std::tie(colorImage, colorImageMemory) = createImage(swapChainExtent.width,
+        colorImageView = nullptr;
+        colorImage.emplace(gpu, swapChainExtent.width,
             swapChainExtent.height,
             1,
             msaaSamples,
@@ -721,15 +699,17 @@ private:
             vk::ImageTiling::eOptimal,
             vk::ImageUsageFlagBits::eTransientAttachment | vk::ImageUsageFlagBits::eColorAttachment,
             vk::MemoryPropertyFlagBits::eDeviceLocal);
-        colorImageView = createImageView(colorImage, colorFormat, vk::ImageAspectFlagBits::eColor, 1);
+        colorImageView = createImageView(colorImage->getImage(), colorFormat, vk::ImageAspectFlagBits::eColor, 1);
     }
 
     void createDepthResources()
     {
         const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
-        vk::Format depthFormat = findDepthFormat();
-        std::tie(depthImage, depthImageMemory) = createImage(swapChainExtent.width, swapChainExtent.height, 1, msaaSamples, depthFormat, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
-        depthImageView = createImageView(depthImage, depthFormat, vk::ImageAspectFlagBits::eDepth, 1);
+        depthImageView = nullptr;
+        depthImage.emplace(gpu, swapChainExtent.width, swapChainExtent.height, 1, msaaSamples,
+            depthFormat, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment,
+            vk::MemoryPropertyFlagBits::eDeviceLocal);
+        depthImageView = createImageView(depthImage->getImage(), depthFormat, vk::ImageAspectFlagBits::eDepth, 1);
     }
 
 	void loadModel() {
@@ -950,13 +930,11 @@ private:
 
     //Depth 
     vk::Format depthFormat = vk::Format::eUndefined;
-    vk::raii::Image        depthImage = nullptr;
-    vk::raii::DeviceMemory depthImageMemory = nullptr;
+    std::optional<Image>   depthImage;
     vk::raii::ImageView    depthImageView = nullptr;
 
     //Multisampling
-    vk::raii::Image        colorImage = nullptr;
-    vk::raii::DeviceMemory colorImageMemory = nullptr;
+    std::optional<Image>   colorImage;
     vk::raii::ImageView    colorImageView = nullptr;
 };
 
