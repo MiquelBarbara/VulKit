@@ -1,17 +1,30 @@
 cmake_minimum_required(VERSION 3.29)
 project(VulKit LANGUAGES CXX)
+
+option(VULKIT_BUILD_DEMO "Build the VulKit demo application" ${PROJECT_IS_TOP_LEVEL})
+
 find_package(Vulkan 1.4.335 REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
-find_path(STB_INCLUDE_DIR NAMES stb_image.h REQUIRED)
-find_path(TINYOBJLOADER_INCLUDE_DIR NAMES tiny_obj_loader.h REQUIRED)
 
-find_program(SLANGC_EXECUTABLE
-    NAMES slangc
-    HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
-    DOC "Path to the Slang shader compiler (slangc)"
-    REQUIRED
+# Keep debug symbols in the object files to avoid the compiler PDB server.
+if(MSVC AND NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+endif()
+
+add_library(VulKit STATIC
+    DescriptorSets.cpp
+    GraphicsPipeline.cpp
+    Renderer.cpp
+    RenderPass.cpp
+    SwapChain.cpp
+    VulkanDevice.cpp
+    Window.cpp
 )
+target_compile_features(VulKit PUBLIC cxx_std_20)
+target_include_directories(VulKit PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>")
+target_link_libraries(VulKit PUBLIC Vulkan::Vulkan glm::glm PRIVATE glfw)
+set_target_properties(VulKit PROPERTIES CXX_EXTENSIONS OFF)
 
 # Compile both entry points into one SPIR-V module, as in the tutorial.
 function(add_slang_shader_target TARGET)
@@ -35,25 +48,40 @@ function(add_slang_shader_target TARGET)
     add_custom_target(${TARGET} DEPENDS "${SHADER_OUTPUT}")
 endfunction()
 
-add_slang_shader_target(VulKitShaders
-    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/shader.slang"
-    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/slang.spv"
-)
+if(VULKIT_BUILD_DEMO)
+    find_path(STB_INCLUDE_DIR NAMES stb_image.h REQUIRED)
+    find_path(TINYOBJLOADER_INCLUDE_DIR NAMES tiny_obj_loader.h REQUIRED)
 
-add_executable(VulKit main.cpp DescriptorSets.cpp GraphicsPipeline.cpp Renderer.cpp RenderPass.cpp SwapChain.cpp VulkanDevice.cpp Window.cpp)
-add_dependencies(VulKit VulKitShaders)
-target_compile_features(VulKit PRIVATE cxx_std_20)
-target_include_directories(VulKit PRIVATE "${STB_INCLUDE_DIR}" "${TINYOBJLOADER_INCLUDE_DIR}")
-target_link_libraries(VulKit PRIVATE Vulkan::Vulkan glfw glm::glm)
+    find_program(SLANGC_EXECUTABLE
+        NAMES slangc
+        HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
+        DOC "Path to the Slang shader compiler (slangc)"
+        REQUIRED
+    )
 
-# Keep debug symbols in the object files to avoid the compiler PDB server.
-if(MSVC AND NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
-    set_property(TARGET VulKit PROPERTY MSVC_DEBUG_INFORMATION_FORMAT
-        "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+    add_slang_shader_target(VulKitShaders
+        SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/shader.slang"
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/slang.spv"
+    )
+
+    add_executable(VulKitDemo main.cpp)
+    target_include_directories(VulKitDemo PRIVATE "${STB_INCLUDE_DIR}" "${TINYOBJLOADER_INCLUDE_DIR}")
+    target_link_libraries(VulKitDemo PRIVATE VulKit)
+    add_dependencies(VulKitDemo VulKitShaders)
+
+    configure_file(models/viking_room.obj models/viking_room.obj COPYONLY)
+    configure_file(textures/viking_room.png textures/viking_room.png COPYONLY)
+    set_target_properties(VulKitDemo PROPERTIES
+        CXX_EXTENSIONS OFF
+        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+
+    get_target_property(GLFW_LIBRARY_TYPE glfw TYPE)
+    if(WIN32 AND GLFW_LIBRARY_TYPE STREQUAL "SHARED_LIBRARY")
+        add_custom_command(TARGET VulKitDemo POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:glfw>" "$<TARGET_FILE_DIR:VulKitDemo>"
+            VERBATIM
+        )
+    endif()
 endif()
-
-# readFile("shaders/slang.spv") is relative to the process working directory.
-set_target_properties(VulKit PROPERTIES
-    CXX_EXTENSIONS OFF
-    VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-)

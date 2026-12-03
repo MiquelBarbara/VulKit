@@ -21,9 +21,6 @@
     <ClCompile Include="GraphicsPipeline.cpp">
       <Filter>Archivos de origen</Filter>
     </ClCompile>
-    <ClCompile Include="main.cpp">
-      <Filter>Archivos de origen</Filter>
-    </ClCompile>
     <ClCompile Include="Renderer.cpp">
       <Filter>Archivos de origen</Filter>
     </ClCompile>
@@ -36,13 +33,6 @@
     <ClCompile Include="Window.cpp">
       <Filter>Archivos de origen</Filter>
     </ClCompile>
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="shader.slang" />
-    <None Include="compile.bat">
-      <Filter>Archivos de origen</Filter>
-    </None>
-    <None Include="compile.sh" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="DescriptorSets.h">

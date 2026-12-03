@@ -4,4 +4,5 @@
     <Platform Name="x86" />
   </Configurations>
   <Project Path="Vulkit.vcxproj" Id="4db0a971-a564-4140-b658-dd769710a4b8" />
+  <Project Path="VulKitDemo.vcxproj" Id="60ad1ed4-b1c6-40e6-a401-820bdfdb667a" />
 </Solution>
