@@ -7,7 +7,10 @@
 #include <span>
 
 class Buffer;
+class GraphicsPipeline;
+struct GraphicsPipelineCreateInfo;
 class Mesh;
+class Shader;
 class Texture;
 struct Vertex;
 class Window;
@@ -27,6 +30,8 @@ public:
     void submitOneTime(const std::function<void(vk::raii::CommandBuffer&)>& recordCommands) const;
     void copyBuffer(vk::Buffer source, vk::Buffer destination, vk::DeviceSize size) const;
     Mesh createMesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices) const;
+    Shader createShader(std::span<const uint32_t> spirv) const;
+    GraphicsPipeline createGraphicsPipeline(const GraphicsPipelineCreateInfo& info) const;
     Texture createTexture(std::span<const std::byte> rgbaPixels, uint32_t width, uint32_t height) const;
     Texture createColorTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const;
     Texture createDepthTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const;

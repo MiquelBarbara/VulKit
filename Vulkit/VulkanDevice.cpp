@@ -1,5 +1,6 @@
 #include "VulkanDevice.h"
 #include "Mesh.h"
+#include "Shader.h"
 #include "Texture.h"
 #include "Window.h"
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
@@ -166,6 +167,19 @@ Buffer Device::uploadMeshBuffer(std::span<const std::byte> data, vk::BufferUsage
     Buffer buffer(*this, data.size_bytes(), usage | vk::BufferUsageFlagBits::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal);
     copyBuffer(stagingBuffer.getBuffer(), buffer.getBuffer(), data.size_bytes());
     return buffer;
+}
+
+Shader Device::createShader(std::span<const uint32_t> spirv) const
+{
+    constexpr uint32_t spirvMagic = 0x07230203;
+    constexpr size_t headerWordCount = 5;
+    if (spirv.size() < headerWordCount || spirv.front() != spirvMagic)
+    {
+        throw std::invalid_argument("invalid SPIR-V header");
+    }
+
+    const vk::ShaderModuleCreateInfo createInfo{.codeSize = spirv.size_bytes(), .pCode = spirv.data()};
+    return Shader(vk::raii::ShaderModule(device, createInfo));
 }
 
 Texture Device::createTexture(std::span<const std::byte> rgbaPixels, uint32_t width, uint32_t height) const

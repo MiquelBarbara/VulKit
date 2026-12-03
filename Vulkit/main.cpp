@@ -1,9 +1,12 @@
+#include "GraphicsPipeline.h"
 #include "Renderer.h"
+#include "Shader.h"
 #include "VulkanDevice.h"
 #include "SwapChain.h"
 #include "Window.h"
 #include <memory>
 #include <iostream>
+#include <fstream>
 #include <stdexcept>
 #include <map>
 #include <cstdint> // Necessary for uint32_t
@@ -41,20 +44,25 @@ struct UniformBufferObject
     glm::mat4 proj;
 };
 
-#include <fstream>
-
-static std::vector<char> readFile(const std::string& filename) {
+static std::vector<uint32_t> readSpirv(const std::string& filename) {
     std::ifstream file(filename, std::ios::ate | std::ios::binary);
 
     if (!file.is_open()) {
-        throw std::runtime_error("failed to open file!");
+        throw std::runtime_error("failed to open shader: " + filename);
     }
-    std::vector<char> buffer(file.tellg());
-    file.seekg(0, std::ios::beg);
-    file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-    file.close();
 
-    return buffer;
+    const auto byteCount = static_cast<std::streamoff>(file.tellg());
+    constexpr auto wordSize = static_cast<std::streamoff>(sizeof(uint32_t));
+    if (byteCount <= 0 || byteCount % wordSize != 0) {
+        throw std::runtime_error("invalid SPIR-V file size: " + filename);
+    }
+
+    std::vector<uint32_t> code(static_cast<size_t>(byteCount / wordSize));
+    file.seekg(0, std::ios::beg);
+    if (!file.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(byteCount))) {
+        throw std::runtime_error("failed to read shader: " + filename);
+    }
+    return code;
 }
 
 
@@ -91,82 +99,38 @@ private:
         m_window.consumeFramebufferResize();
     }
 
-    [[nodiscard]] vk::raii::ShaderModule createShaderModule(const std::vector<char>& code) const
+    void createGraphicsPipeline()
     {
-        vk::ShaderModuleCreateInfo createInfo{ .codeSize = code.size() * sizeof(char), .pCode = reinterpret_cast<const uint32_t*>(code.data()) };
-        vk::raii::ShaderModule shaderModule{ gpu.Logic(), createInfo };
-		return shaderModule;
-    }
-
-    void createGraphicsPipeline() {
-        vk::raii::ShaderModule shaderModule = createShaderModule(readFile("shaders/slang.spv"));
-        vk::PipelineShaderStageCreateInfo vertShaderStageInfo{ .stage = vk::ShaderStageFlagBits::eVertex, .module = *shaderModule, .pName = "vertMain" };
-        vk::PipelineShaderStageCreateInfo fragShaderStageInfo{ .stage = vk::ShaderStageFlagBits::eFragment, .module = *shaderModule, .pName = "fragMain" };
-        vk::PipelineShaderStageCreateInfo shaderStages[] = { vertShaderStageInfo, fragShaderStageInfo };
-
-        auto                                     bindingDescription = Vertex::getBindingDescription();
-        auto                                     attributeDescriptions = Vertex::getAttributeDescriptions();
-        vk::PipelineVertexInputStateCreateInfo   vertexInputInfo{.vertexBindingDescriptionCount = 1,
-                                                                 .pVertexBindingDescriptions = &bindingDescription,
-                                                                 .vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size()),
-                                                                 .pVertexAttributeDescriptions = attributeDescriptions.data() };
-
-        vk::PipelineDepthStencilStateCreateInfo depthStencil{.depthTestEnable = vk::True,
-                                                             .depthWriteEnable = vk::True,
-                                                             .depthCompareOp = vk::CompareOp::eLess,
-                                                             .depthBoundsTestEnable = vk::False,
-                                                             .stencilTestEnable = vk::False };
-
-        std::vector<vk::DynamicState> dynamicStates = { vk::DynamicState::eViewport, vk::DynamicState::eScissor };
-
-        vk::PipelineDynamicStateCreateInfo dynamicState{ .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()), .pDynamicStates = dynamicStates.data() };
-        vk::PipelineInputAssemblyStateCreateInfo inputAssembly{ .topology = vk::PrimitiveTopology::eTriangleList };
-        vk::PipelineViewportStateCreateInfo viewportState{ .viewportCount = 1, .scissorCount = 1 };
-
-        vk::PipelineRasterizationStateCreateInfo rasterizer{.depthClampEnable = vk::False,
-                                                            .rasterizerDiscardEnable = vk::False,
-                                                            .polygonMode = vk::PolygonMode::eFill,
-                                                            .cullMode = vk::CullModeFlagBits::eBack,
-                                                            .frontFace = vk::FrontFace::eCounterClockwise,
-                                                            .depthBiasEnable = vk::False,
-                                                            .lineWidth = 1.0f };
-
-        vk::PipelineMultisampleStateCreateInfo multisampling{
-            .rasterizationSamples = msaaSamples,
-            .sampleShadingEnable = vk::True,        // enable sample shading in the pipeline
-            .minSampleShading = 0.2f             // min fraction for sample shading; closer to one is smoother
+        const auto shader = gpu.createShader(readSpirv("shaders/slang.spv"));
+        const std::array vertexBindings{Vertex::getBindingDescription()};
+        const auto vertexAttributes = Vertex::getAttributeDescriptions();
+        const std::array descriptorBindings{
+            vk::DescriptorSetLayoutBinding{
+                .binding = 0,
+                .descriptorType = vk::DescriptorType::eUniformBuffer,
+                .descriptorCount = 1,
+                .stageFlags = vk::ShaderStageFlagBits::eVertex
+            },
+            vk::DescriptorSetLayoutBinding{
+                .binding = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .descriptorCount = 1,
+                .stageFlags = vk::ShaderStageFlagBits::eFragment
+            }
         };
 
-        vk::PipelineColorBlendAttachmentState colorBlendAttachment{ .blendEnable = vk::False,
-                                                                    .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA };
-
-
-        vk::PipelineColorBlendStateCreateInfo colorBlending{.logicOpEnable = vk::False, .logicOp = vk::LogicOp::eCopy, .attachmentCount = 1, .pAttachments = &colorBlendAttachment };
-
-        vk::PipelineLayoutCreateInfo pipelineLayoutInfo{ .setLayoutCount = 1, .pSetLayouts = &*descriptorSetLayout, .pushConstantRangeCount = 0 };
-
-        pipelineLayout = vk::raii::PipelineLayout(gpu.Logic(), pipelineLayoutInfo);
-
-        const vk::Format colorFormat = swapChain->getSwapChainSurfaceFormat().format;
-
-        vk::StructureChain<vk::GraphicsPipelineCreateInfo, vk::PipelineRenderingCreateInfo> pipelineCreateInfoChain = {
-        {
-                 .stageCount = 2,
-                 .pStages = shaderStages,
-                 .pVertexInputState = &vertexInputInfo,
-                 .pInputAssemblyState = &inputAssembly,
-                 .pViewportState = &viewportState,
-                 .pRasterizationState = &rasterizer,
-                 .pMultisampleState = &multisampling,
-                 .pDepthStencilState = &depthStencil,
-                 .pColorBlendState = &colorBlending,
-                 .pDynamicState = &dynamicState,
-                 .layout = pipelineLayout,
-                 .renderPass = nullptr},
-                {.colorAttachmentCount = 1, .pColorAttachmentFormats = &colorFormat, .depthAttachmentFormat = depthFormat} };
-
-        graphicsPipeline = vk::raii::Pipeline(gpu.Logic(), nullptr, pipelineCreateInfoChain.get<vk::GraphicsPipelineCreateInfo>());
-
+        graphicsPipeline.emplace(gpu.createGraphicsPipeline({
+            .vertexShader = shader,
+            .fragmentShader = shader,
+            .vertexEntryPoint = "vertMain",
+            .fragmentEntryPoint = "fragMain",
+            .vertexBindings = vertexBindings,
+            .vertexAttributes = vertexAttributes,
+            .descriptorBindings = descriptorBindings,
+            .colorFormat = swapChain->getSwapChainSurfaceFormat().format,
+            .depthFormat = depthFormat,
+            .samples = msaaSamples
+        }));
     }
 
     static void transition_image_layout(
@@ -262,26 +226,17 @@ private:
 
         commandBuffer.beginRendering(renderingInfo);
 
-        commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, *graphicsPipeline);
+        commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, graphicsPipeline->getPipeline());
         commandBuffer.setViewport(0, vk::Viewport(0.0f, static_cast<float>(swapChainExtent.height), static_cast<float>(swapChainExtent.width), -static_cast<float>(swapChainExtent.height), 0.0f, 1.0f));
         commandBuffer.setScissor(0, vk::Rect2D(vk::Offset2D(0, 0), swapChainExtent));
 
         commandBuffer.bindVertexBuffers(0, mesh->getVertexBuffer(), { 0 });
         commandBuffer.bindIndexBuffer(mesh->getIndexBuffer(), 0, mesh->getIndexType());
-        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout, 0, *descriptorSets[frame.frameIndex], nullptr);
+        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, graphicsPipeline->getLayout(), 0, *descriptorSets[frame.frameIndex], nullptr);
 
         commandBuffer.drawIndexed(mesh->getIndexCount(), 1, 0, 0, 0);
 
         commandBuffer.endRendering();
-    }
-
-    void createDescriptorSetLayout() {
-        std::array<vk::DescriptorSetLayoutBinding, 2> bindings{
-            {{.binding = 0, .descriptorType = vk::DescriptorType::eUniformBuffer, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eVertex},
-             {.binding = 1, .descriptorType = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eFragment}} };
-
-        vk::DescriptorSetLayoutCreateInfo layoutInfo{ .bindingCount = static_cast<uint32_t>(bindings.size()), .pBindings = bindings.data() };
-         descriptorSetLayout = vk::raii::DescriptorSetLayout(gpu.Logic(), layoutInfo);
     }
 
     void createUniformBuffers()
@@ -308,7 +263,7 @@ private:
 
     void createDescriptorSets()
     {
-        std::vector<vk::DescriptorSetLayout> layouts(Renderer::framesInFlight, *descriptorSetLayout);
+        std::vector<vk::DescriptorSetLayout> layouts(Renderer::framesInFlight, graphicsPipeline->getDescriptorSetLayout());
         vk::DescriptorSetAllocateInfo        allocInfo{ .descriptorPool = descriptorPool,
                                                        .descriptorSetCount = static_cast<uint32_t>(layouts.size()),
                                                        .pSetLayouts = layouts.data() };
@@ -438,7 +393,6 @@ private:
     void initVulkan() {
         msaaSamples = getMaxUsableSampleCount();
         createSwapChainResources();
-        createDescriptorSetLayout();
         depthFormat = findDepthFormat();
         createGraphicsPipeline();
         createColorResources();
@@ -485,7 +439,14 @@ private:
         }
 
         gpu.Logic().waitIdle();
+        const vk::Format previousColorFormat = swapChain->getSwapChainSurfaceFormat().format;
         createSwapChainResources();
+        if (swapChain->getSwapChainSurfaceFormat().format != previousColorFormat)
+        {
+            descriptorSets.clear();
+            createGraphicsPipeline();
+            createDescriptorSets();
+        }
         createColorResources();
         createDepthResources();
     }
@@ -505,9 +466,7 @@ private:
     // Swap chain related members
     std::optional<SwapChain> swapChain;
 
-    vk::raii::DescriptorSetLayout descriptorSetLayout = nullptr;
-    vk::raii::PipelineLayout pipelineLayout = nullptr;
-    vk::raii::Pipeline graphicsPipeline = nullptr;
+    std::optional<GraphicsPipeline> graphicsPipeline;
 
     std::optional<Mesh> mesh;
     std::optional<Texture> texture;

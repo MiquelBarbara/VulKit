@@ -15,6 +15,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="GraphicsPipeline.cpp">
+      <Filter>Archivos de origen</Filter>
+    </ClCompile>
     <ClCompile Include="main.cpp">
       <Filter>Archivos de origen</Filter>
     </ClCompile>
@@ -36,6 +39,9 @@
     <None Include="compile.sh" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="GraphicsPipeline.h">
+      <Filter>Archivos de encabezado</Filter>
+    </ClInclude>
     <ClInclude Include="VulkanDevice.h">
       <Filter>Archivos de origen</Filter>
     </ClInclude>
