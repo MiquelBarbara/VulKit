@@ -1,5 +1,6 @@
 #include "VulkanDevice.h"
 #include "SwapChain.h"
+#include "Window.h"
 #include <memory>
 #include <iostream>
 #include <stdexcept>
@@ -17,8 +18,8 @@
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
-constexpr uint32_t WIDTH = 800;
-constexpr uint32_t HEIGHT = 600;
+constexpr int WIDTH = 800;
+constexpr int HEIGHT = 600;
 const std::string  MODEL_PATH = "models/viking_room.obj";
 const std::string  TEXTURE_PATH = "textures/viking_room.png";
 
@@ -63,39 +64,11 @@ class HelloTriangleApplication {
 
 public:
     void run() {
-        glfwSetWindowUserPointer(m_window.get(), this);
-        glfwSetFramebufferSizeCallback(m_window.get(), framebufferResizeCallback);
         initVulkan();
         mainLoop();
     }
 
 private:
-
-    static void framebufferResizeCallback(GLFWwindow* window, int width, int height)
-    {
-        auto app = reinterpret_cast<HelloTriangleApplication*>(glfwGetWindowUserPointer(window));
-        app->framebufferResized = true;
-    }
-    static GLFWwindow* createWindow() {
-        if (!glfwInit())
-        {
-            throw std::runtime_error("failed to initialize GLFW");
-        }
-        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-        glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-        auto* window = glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", nullptr, nullptr);
-        if (!window) {
-            glfwTerminate();
-            throw std::runtime_error("failed to create GLFW window");
-        }
-        return window;
-    }
-
-    static void destroyWindow(GLFWwindow* window) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-    }
-
 
     vk::SampleCountFlagBits getMaxUsableSampleCount()
     {
@@ -116,7 +89,9 @@ private:
     {
         assert(renderFinishedSemaphores.empty());
 
-        swapChain.emplace(gpu, m_window.get());
+        const auto framebufferSize = m_window.getFramebufferSize();
+        swapChain.emplace(gpu, vk::Extent2D{framebufferSize.width, framebufferSize.height});
+        m_window.consumeFramebufferResize();
         const auto imageCount = swapChain->getTextures().size();
         renderFinishedSemaphores.reserve(imageCount);
         for (size_t i = 0; i < imageCount; ++i)
@@ -603,9 +578,8 @@ private:
                                                 .pSwapchains = &*swapChainHandle,
                                                 .pImageIndices = &imageIndex };
         result = gpu.Queue().presentKHR(presentInfoKHR);
-        if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR || framebufferResized)
+        if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR || m_window.consumeFramebufferResize())
         {
-            framebufferResized = false;
             recreateSwapChain();
         }
         else
@@ -617,13 +591,7 @@ private:
 
     void recreateSwapChain()
     {
-        int width = 0, height = 0;
-        glfwGetFramebufferSize(m_window.get(), &width, &height);
-        while ((width == 0 || height == 0) && !glfwWindowShouldClose(m_window.get())) {
-            glfwGetFramebufferSize(m_window.get(), &width, &height);
-            glfwWaitEvents();
-        }
-        if (glfwWindowShouldClose(m_window.get())) {
+        if (!m_window.waitForFramebuffer()) {
             return;
         }
 
@@ -635,15 +603,15 @@ private:
     }
 
     void mainLoop() {
-        while (!glfwWindowShouldClose(m_window.get())) {
-            glfwPollEvents();
+        while (!m_window.shouldClose()) {
+            Window::pollEvents();
             drawFrame();
         }
         gpu.Logic().waitIdle();
     }
 
-    std::unique_ptr<GLFWwindow, decltype(&destroyWindow)> m_window{createWindow(), &destroyWindow};
-    Device gpu{m_window.get()};
+    Window m_window{WIDTH, HEIGHT, "Vulkan"};
+    Device gpu{m_window};
     vk::SampleCountFlagBits msaaSamples = vk::SampleCountFlagBits::e1;
 
     // Swap chain related members
@@ -661,8 +629,6 @@ private:
     std::vector<vk::raii::Semaphore> renderFinishedSemaphores;
     std::vector<vk::raii::Fence> inFlightFences;
     uint32_t frameIndex = 0;
-
-    bool framebufferResized = false;
 
     std::optional<Mesh> mesh;
     std::optional<Texture> texture;

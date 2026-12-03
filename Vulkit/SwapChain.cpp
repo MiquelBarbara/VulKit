@@ -3,8 +3,8 @@
 #include <cassert>
 #include <limits>
 
-SwapChain::SwapChain(Device& gpu, GLFWwindow* window) : gpu(gpu), window(window) {
-	createSwapChain();
+SwapChain::SwapChain(Device& gpu, vk::Extent2D framebufferExtent) : gpu(gpu) {
+    createSwapChain(framebufferExtent);
 
     const auto images = swapChain.getImages();
     textures.reserve(images.size());
@@ -41,7 +41,7 @@ vk::PresentModeKHR SwapChain::chooseSwapPresentMode(std::vector<vk::PresentModeK
         vk::PresentModeKHR::eFifo;
 }
 
-vk::Extent2D SwapChain::chooseSwapExtent(vk::SurfaceCapabilitiesKHR const& capabilities)
+vk::Extent2D SwapChain::chooseSwapExtent(vk::SurfaceCapabilitiesKHR const& capabilities, vk::Extent2D framebufferExtent)
 {
     // currentExtent is only set to the special "undefined" value described above
     // when the window manager lets us choose the extent ourselves; any other value
@@ -50,19 +50,16 @@ vk::Extent2D SwapChain::chooseSwapExtent(vk::SurfaceCapabilitiesKHR const& capab
     {
         return capabilities.currentExtent;
     }
-    int width, height;
-    glfwGetFramebufferSize(window, &width, &height);
-
     return {
-        std::clamp<uint32_t>(width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
-        std::clamp<uint32_t>(height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height)
+        std::clamp(framebufferExtent.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
+        std::clamp(framebufferExtent.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height)
     };
 }
 
-void SwapChain::createSwapChain()
+void SwapChain::createSwapChain(vk::Extent2D framebufferExtent)
 {
     vk::SurfaceCapabilitiesKHR surfaceCapabilities = gpu.Physical().getSurfaceCapabilitiesKHR(gpu.Surface());
-    extent = chooseSwapExtent(surfaceCapabilities);
+    extent = chooseSwapExtent(surfaceCapabilities, framebufferExtent);
     uint32_t minImageCount = chooseSwapMinImageCount(surfaceCapabilities);
 
     std::vector<vk::SurfaceFormatKHR> availableFormats = gpu.Physical().getSurfaceFormatsKHR(gpu.Surface());

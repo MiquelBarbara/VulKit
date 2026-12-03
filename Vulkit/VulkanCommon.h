@@ -9,8 +9,3 @@
 #else
 import vulkan_hpp;
 #endif
-
-#include <GLFW/glfw3.h>
-
-#define GLFW_INCLUDE_VULKAN
-#include <GLFW/glfw3.h>

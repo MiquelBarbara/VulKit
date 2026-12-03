@@ -1,6 +1,7 @@
 #include "VulkanDevice.h"
 #include "Mesh.h"
 #include "Texture.h"
+#include "Window.h"
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include "Vertex.h"
 #include <algorithm>
@@ -9,6 +10,9 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 
 namespace {
     #ifdef NDEBUG
@@ -84,7 +88,7 @@ namespace {
 }
 
 
-Device::Device(GLFWwindow* window)
+Device::Device(const Window& window)
 {
     createInstance();
     setupDebugMessenger();
@@ -159,8 +163,7 @@ Buffer Device::createStagingBuffer(std::span<const std::byte> data) const
 Buffer Device::uploadMeshBuffer(std::span<const std::byte> data, vk::BufferUsageFlags usage) const
 {
     Buffer stagingBuffer = createStagingBuffer(data);
-    Buffer buffer(*this, data.size_bytes(), usage | vk::BufferUsageFlagBits::eTransferDst,
-        vk::MemoryPropertyFlagBits::eDeviceLocal);
+    Buffer buffer(*this, data.size_bytes(), usage | vk::BufferUsageFlagBits::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal);
     copyBuffer(stagingBuffer.getBuffer(), buffer.getBuffer(), data.size_bytes());
     return buffer;
 }
@@ -235,17 +238,14 @@ Texture Device::createTexture(std::span<const std::byte> rgbaPixels, uint32_t wi
 
 Texture Device::createColorTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const
 {
-    Image image(*this, extent.width, extent.height, 1, samples, format, vk::ImageTiling::eOptimal,
-        vk::ImageUsageFlagBits::eTransientAttachment | vk::ImageUsageFlagBits::eColorAttachment,
-        vk::MemoryPropertyFlagBits::eDeviceLocal);
+    Image image(*this, extent.width, extent.height, 1, samples, format, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eTransientAttachment | vk::ImageUsageFlagBits::eColorAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
     auto imageView = createImageView(image.getImage(), format, vk::ImageAspectFlagBits::eColor, 1);
     return Texture(std::move(image), std::move(imageView), vk::raii::Sampler(nullptr));
 }
 
 Texture Device::createDepthTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const
 {
-    Image image(*this, extent.width, extent.height, 1, samples, format, vk::ImageTiling::eOptimal,
-        vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
+    Image image(*this, extent.width, extent.height, 1, samples, format, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
     auto imageView = createImageView(image.getImage(), format, vk::ImageAspectFlagBits::eDepth, 1);
     return Texture(std::move(image), std::move(imageView), vk::raii::Sampler(nullptr));
 }
@@ -266,6 +266,10 @@ std::vector<const char*> Device::getRequiredInstanceExtensions()
 {
     uint32_t glfwExtensionCount = 0;
     auto glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    if (!glfwExtensions)
+    {
+        throw std::runtime_error("GLFW could not provide Vulkan surface extensions");
+    }
 
     std::vector extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
     if (enableValidationLayers)
@@ -339,13 +343,13 @@ void Device::setupDebugMessenger()
     debugMessenger = instance.createDebugUtilsMessengerEXT(debugUtilsMessengerCreateInfoEXT);
 }
 
-void Device::createSurface(GLFWwindow* window)
+void Device::createSurface(const Window& window)
 {
-    VkSurfaceKHR _surface;
-    if (glfwCreateWindowSurface(*instance, window, nullptr, &_surface) != 0) {
+    VkSurfaceKHR surfaceHandle = VK_NULL_HANDLE;
+    if (glfwCreateWindowSurface(*instance, window.handle, nullptr, &surfaceHandle) != VK_SUCCESS) {
         throw std::runtime_error("failed to create window surface!");
     }
-    surface = vk::raii::SurfaceKHR(instance, _surface);
+    surface = vk::raii::SurfaceKHR(instance, surfaceHandle);
 }
 
 std::optional<uint32_t> Device::suitableQueueFamily(const vk::raii::PhysicalDevice& candidate) const

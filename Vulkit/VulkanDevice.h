@@ -10,11 +10,12 @@ class Buffer;
 class Mesh;
 class Texture;
 struct Vertex;
+class Window;
 
 class Device {
 public:
 
-    explicit Device(GLFWwindow* window);
+    explicit Device(const Window& window);
 
     const vk::raii::PhysicalDevice& Physical() const { return physicalDevice; }
     const vk::raii::Device& Logic() const { return device; }
@@ -49,7 +50,7 @@ private:
     std::vector<const char*> getRequiredInstanceExtensions();
     void createInstance();
     void setupDebugMessenger();
-    void createSurface(GLFWwindow* window);
+    void createSurface(const Window& window);
     std::optional<uint32_t> suitableQueueFamily(const vk::raii::PhysicalDevice& candidate) const;
     void pickPhysicalDevice();
     void createLogicalDevice();

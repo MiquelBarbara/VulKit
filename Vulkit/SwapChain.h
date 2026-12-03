@@ -7,7 +7,7 @@
 
 class SwapChain {
 public:
-    SwapChain(Device& gpu, GLFWwindow* window);
+    SwapChain(Device& gpu, vk::Extent2D framebufferExtent);
 
     const vk::raii::SwapchainKHR& getSwapChain() const { return swapChain; }
     vk::Extent2D getSwapChainExtent() const { return extent; }
@@ -15,15 +15,14 @@ public:
     std::span<const Texture> getTextures() const { return textures; }
 
 private:
-    void createSwapChain();
+    void createSwapChain(vk::Extent2D framebufferExtent);
 
     uint32_t chooseSwapMinImageCount(vk::SurfaceCapabilitiesKHR const& surfaceCapabilities);
     vk::SurfaceFormatKHR chooseSwapSurfaceFormat(const std::vector<vk::SurfaceFormatKHR>& availableFormats);
     vk::PresentModeKHR chooseSwapPresentMode(std::vector<vk::PresentModeKHR> const& availablePresentModes);
-    vk::Extent2D chooseSwapExtent(vk::SurfaceCapabilitiesKHR const& capabilities);
+    vk::Extent2D chooseSwapExtent(vk::SurfaceCapabilitiesKHR const& capabilities, vk::Extent2D framebufferExtent);
 
     Device& gpu;
-	GLFWwindow* window;
 
     vk::raii::SwapchainKHR swapChain = nullptr;
     vk::Extent2D extent;
