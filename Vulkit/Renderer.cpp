@@ -7,13 +7,13 @@
 
 Renderer::Frame::Frame(const vk::raii::CommandBuffer& commandBuffer, vk::ImageView swapChainImageView,
     vk::Extent2D extent, std::uint32_t frameIndex)
-    : swapChainImageView(swapChainImageView), extent(extent), frameIndex(frameIndex), commandBuffer(commandBuffer)
+    : extent(extent), frameIndex(frameIndex), commandBuffer(commandBuffer), swapChainImageView(swapChainImageView)
 {
 }
 
 RenderPass Renderer::Frame::beginRenderPass(const RenderPassInfo& info) const
 {
-    return RenderPass(commandBuffer, extent, frameIndex, info);
+    return RenderPass(commandBuffer, swapChainImageView, extent, frameIndex, info);
 }
 
 Renderer::Renderer(const Device& device) : device(device)

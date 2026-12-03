@@ -14,7 +14,6 @@ public:
     static constexpr std::uint32_t framesInFlight = 2;
 
     struct Frame {
-        vk::ImageView swapChainImageView;
         vk::Extent2D extent;
         std::uint32_t frameIndex;
 
@@ -27,6 +26,7 @@ public:
             vk::Extent2D extent, std::uint32_t frameIndex);
 
         const vk::raii::CommandBuffer& commandBuffer;
+        vk::ImageView swapChainImageView;
     };
 
     enum class FrameResult {

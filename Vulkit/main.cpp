@@ -2,6 +2,7 @@
 #include "GraphicsPipeline.h"
 #include "Renderer.h"
 #include "RenderPass.h"
+#include "RenderTarget.h"
 #include "Shader.h"
 #include "VulkanDevice.h"
 #include "SwapChain.h"
@@ -124,11 +125,7 @@ private:
 
     void recordScene(const Renderer::Frame& frame)
     {
-        auto pass = frame.beginRenderPass({
-            .color = *colorTexture,
-            .depth = *depthTexture,
-            .resolveImageView = frame.swapChainImageView
-        });
+        auto pass = frame.beginRenderPass({.target = *renderTarget});
         pass.bindPipeline(*graphicsPipeline);
         pass.bindResources(*descriptorSets);
         pass.drawIndexed(*mesh);
@@ -173,19 +170,13 @@ private:
         texture.emplace(gpu.createTexture(std::as_bytes(std::span(pixels.get(), byteCount)), width, height));
     }
 
-    void createColorResources()
+    void createRenderTarget()
     {
         const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
         const vk::Format colorFormat = swapChain->getSwapChainSurfaceFormat().format;
 
-        colorTexture.reset();
-        colorTexture.emplace(gpu.createColorTexture(swapChainExtent, colorFormat, msaaSamples));
-    }
-
-    void createDepthResources()
-    {
-        depthTexture.reset();
-        depthTexture.emplace(gpu.createDepthTexture(swapChain->getSwapChainExtent(), depthFormat, msaaSamples));
+        renderTarget.reset();
+        renderTarget.emplace(gpu.createRenderTarget(swapChainExtent, colorFormat, depthFormat, msaaSamples));
     }
 
 	void loadModel() {
@@ -239,8 +230,7 @@ private:
         createSwapChainResources();
         depthFormat = gpu.findDepthFormat();
         createGraphicsPipeline();
-        createColorResources();
-        createDepthResources();
+        createRenderTarget();
         loadTexture();
         loadModel();
         createUniformBuffers();
@@ -290,8 +280,7 @@ private:
             createGraphicsPipeline();
             createDescriptorSets();
         }
-        createColorResources();
-        createDepthResources();
+        createRenderTarget();
     }
 
     void mainLoop() {
@@ -319,12 +308,8 @@ private:
 
     std::optional<DescriptorSets> descriptorSets;
 
-    //Depth 
     vk::Format depthFormat = vk::Format::eUndefined;
-    std::optional<Texture> depthTexture;
-
-    //Multisampling
-    std::optional<Texture> colorTexture;
+    std::optional<RenderTarget> renderTarget;
     Renderer renderer{gpu};
 };
 

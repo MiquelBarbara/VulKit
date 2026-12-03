@@ -1,5 +1,6 @@
 #include "VulkanDevice.h"
 #include "Mesh.h"
+#include "RenderTarget.h"
 #include "Shader.h"
 #include "Texture.h"
 #include "Window.h"
@@ -304,6 +305,17 @@ Texture Device::createDepthTexture(vk::Extent2D extent, vk::Format format, vk::S
     Image image(*this, extent.width, extent.height, 1, samples, format, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment, vk::MemoryPropertyFlagBits::eDeviceLocal);
     auto imageView = createImageView(image.getImage(), format, vk::ImageAspectFlagBits::eDepth, 1);
     return Texture(std::move(image), std::move(imageView), vk::raii::Sampler(nullptr));
+}
+
+RenderTarget Device::createRenderTarget(vk::Extent2D extent, vk::Format colorFormat, vk::Format depthFormat,
+    vk::SampleCountFlagBits samples) const
+{
+    RenderTarget target{.depth = createDepthTexture(extent, depthFormat, samples)};
+    if (samples != vk::SampleCountFlagBits::e1)
+    {
+        target.multisampledColor.emplace(createColorTexture(extent, colorFormat, samples));
+    }
+    return target;
 }
 
 vk::raii::ImageView Device::createImageView(vk::Image image, vk::Format format,

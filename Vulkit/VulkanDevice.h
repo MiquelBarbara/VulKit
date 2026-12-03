@@ -11,6 +11,7 @@ class DescriptorSets;
 class GraphicsPipeline;
 struct GraphicsPipelineCreateInfo;
 class Mesh;
+struct RenderTarget;
 class Shader;
 class Texture;
 struct Vertex;
@@ -40,6 +41,8 @@ public:
     Texture createTexture(std::span<const std::byte> rgbaPixels, uint32_t width, uint32_t height) const;
     Texture createColorTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const;
     Texture createDepthTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const;
+    RenderTarget createRenderTarget(vk::Extent2D extent, vk::Format colorFormat, vk::Format depthFormat,
+        vk::SampleCountFlagBits samples) const;
     vk::raii::ImageView createImageView(vk::Image image, vk::Format format, vk::ImageAspectFlags aspect, uint32_t mipLevels) const;
 
     uint32_t findMemoryType(uint32_t typeFilter, vk::MemoryPropertyFlags properties) const {

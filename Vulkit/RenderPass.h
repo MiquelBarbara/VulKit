@@ -4,12 +4,10 @@
 class DescriptorSets;
 class GraphicsPipeline;
 class Mesh;
-class Texture;
+struct RenderTarget;
 
 struct RenderPassInfo {
-    const Texture& color;
-    const Texture& depth;
-    vk::ImageView resolveImageView = nullptr;
+    const RenderTarget& target;
     vk::ClearColorValue clearColor{0.0f, 0.0f, 0.0f, 1.0f};
     vk::ClearDepthStencilValue clearDepth{1.0f, 0};
 };
@@ -28,8 +26,8 @@ public:
 private:
     friend struct Renderer::Frame;
 
-    RenderPass(const vk::raii::CommandBuffer& commandBuffer, vk::Extent2D extent,
-        std::uint32_t frameIndex, const RenderPassInfo& info);
+    RenderPass(const vk::raii::CommandBuffer& commandBuffer, vk::ImageView swapChainImageView,
+        vk::Extent2D extent, std::uint32_t frameIndex, const RenderPassInfo& info);
 
     const vk::raii::CommandBuffer& commandBuffer;
     std::uint32_t frameIndex;

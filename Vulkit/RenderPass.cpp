@@ -2,7 +2,7 @@
 #include "DescriptorSets.h"
 #include "GraphicsPipeline.h"
 #include "Mesh.h"
-#include "Texture.h"
+#include "RenderTarget.h"
 #include <array>
 
 namespace {
@@ -25,38 +25,45 @@ vk::ImageMemoryBarrier2 attachmentBarrier(const Texture& texture, vk::ImageAspec
 }
 }
 
-RenderPass::RenderPass(const vk::raii::CommandBuffer& commandBuffer, vk::Extent2D extent,
-    std::uint32_t frameIndex, const RenderPassInfo& info)
+RenderPass::RenderPass(const vk::raii::CommandBuffer& commandBuffer, vk::ImageView swapChainImageView,
+    vk::Extent2D extent, std::uint32_t frameIndex, const RenderPassInfo& info)
     : commandBuffer(commandBuffer), frameIndex(frameIndex)
 {
     constexpr auto depthStages = vk::PipelineStageFlagBits2::eEarlyFragmentTests
         | vk::PipelineStageFlagBits2::eLateFragmentTests;
     constexpr auto depthWrite = vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-    constexpr auto colorWrite = vk::AccessFlagBits2::eColorAttachmentWrite;
-    const std::array barriers{
-        attachmentBarrier(info.depth, vk::ImageAspectFlagBits::eDepth, vk::ImageLayout::eDepthAttachmentOptimal,
-            depthStages, depthWrite, vk::AccessFlagBits2::eDepthStencilAttachmentRead | depthWrite),
-        attachmentBarrier(info.color, vk::ImageAspectFlagBits::eColor, vk::ImageLayout::eColorAttachmentOptimal,
-            vk::PipelineStageFlagBits2::eColorAttachmentOutput, colorWrite, colorWrite)
+    std::array<vk::ImageMemoryBarrier2, 2> barriers{
+        attachmentBarrier(info.target.depth, vk::ImageAspectFlagBits::eDepth, vk::ImageLayout::eDepthAttachmentOptimal,
+            depthStages, depthWrite, vk::AccessFlagBits2::eDepthStencilAttachmentRead | depthWrite)
     };
-    const vk::DependencyInfo dependency{
-        .imageMemoryBarrierCount = static_cast<std::uint32_t>(barriers.size()),
-        .pImageMemoryBarriers = barriers.data()
-    };
-    commandBuffer.pipelineBarrier2(dependency);
+    std::uint32_t barrierCount = 1;
 
-    const vk::RenderingAttachmentInfo color{
-        .imageView = info.color.GetImageView(),
+    vk::RenderingAttachmentInfo color{
+        .imageView = swapChainImageView,
         .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
-        .resolveMode = info.resolveImageView ? vk::ResolveModeFlagBits::eAverage : vk::ResolveModeFlagBits::eNone,
-        .resolveImageView = info.resolveImageView,
-        .resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .loadOp = vk::AttachmentLoadOp::eClear,
         .storeOp = vk::AttachmentStoreOp::eStore,
         .clearValue = info.clearColor
     };
+    if (const auto& multisampledColor = info.target.multisampledColor)
+    {
+        constexpr auto colorWrite = vk::AccessFlagBits2::eColorAttachmentWrite;
+        barriers[barrierCount++] = attachmentBarrier(*multisampledColor, vk::ImageAspectFlagBits::eColor,
+            vk::ImageLayout::eColorAttachmentOptimal, vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+            colorWrite, colorWrite);
+        color.imageView = multisampledColor->GetImageView();
+        color.resolveMode = vk::ResolveModeFlagBits::eAverage;
+        color.resolveImageView = swapChainImageView;
+        color.resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal;
+    }
+    const vk::DependencyInfo dependency{
+        .imageMemoryBarrierCount = barrierCount,
+        .pImageMemoryBarriers = barriers.data()
+    };
+    commandBuffer.pipelineBarrier2(dependency);
+
     const vk::RenderingAttachmentInfo depth{
-        .imageView = info.depth.GetImageView(),
+        .imageView = info.target.depth.GetImageView(),
         .imageLayout = vk::ImageLayout::eDepthAttachmentOptimal,
         .loadOp = vk::AttachmentLoadOp::eClear,
         .storeOp = vk::AttachmentStoreOp::eDontCare,
