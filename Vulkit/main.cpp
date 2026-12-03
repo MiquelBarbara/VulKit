@@ -1,3 +1,4 @@
+#include "DescriptorSets.h"
 #include "GraphicsPipeline.h"
 #include "Renderer.h"
 #include "Shader.h"
@@ -22,6 +23,8 @@
 
 constexpr int WIDTH = 800;
 constexpr int HEIGHT = 600;
+constexpr uint32_t transformBinding = 0;
+constexpr uint32_t textureBinding = 1;
 const std::string  MODEL_PATH = "models/viking_room.obj";
 const std::string  TEXTURE_PATH = "textures/viking_room.png";
 
@@ -106,13 +109,13 @@ private:
         const auto vertexAttributes = Vertex::getAttributeDescriptions();
         const std::array descriptorBindings{
             vk::DescriptorSetLayoutBinding{
-                .binding = 0,
+                .binding = transformBinding,
                 .descriptorType = vk::DescriptorType::eUniformBuffer,
                 .descriptorCount = 1,
                 .stageFlags = vk::ShaderStageFlagBits::eVertex
             },
             vk::DescriptorSetLayoutBinding{
-                .binding = 1,
+                .binding = textureBinding,
                 .descriptorType = vk::DescriptorType::eCombinedImageSampler,
                 .descriptorCount = 1,
                 .stageFlags = vk::ShaderStageFlagBits::eFragment
@@ -232,7 +235,7 @@ private:
 
         commandBuffer.bindVertexBuffers(0, mesh->getVertexBuffer(), { 0 });
         commandBuffer.bindIndexBuffer(mesh->getIndexBuffer(), 0, mesh->getIndexType());
-        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, graphicsPipeline->getLayout(), 0, *descriptorSets[frame.frameIndex], nullptr);
+        descriptorSets->bind(commandBuffer, frame.frameIndex);
 
         commandBuffer.drawIndexed(mesh->getIndexCount(), 1, 0, 0, 0);
 
@@ -250,45 +253,13 @@ private:
         }
     }
 
-    void createDescriptorPool()
-    {
-        std::array<vk::DescriptorPoolSize, 2> poolSize{ {{.type = vk::DescriptorType::eUniformBuffer, .descriptorCount = Renderer::framesInFlight},
-                                                 {.type = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = Renderer::framesInFlight}} };
-        vk::DescriptorPoolCreateInfo          poolInfo{.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
-                                                       .maxSets = Renderer::framesInFlight,
-                                                       .poolSizeCount = static_cast<uint32_t>(poolSize.size()),
-                                                       .pPoolSizes = poolSize.data() };
-        descriptorPool = vk::raii::DescriptorPool(gpu.Logic(), poolInfo);
-    }
-
     void createDescriptorSets()
     {
-        std::vector<vk::DescriptorSetLayout> layouts(Renderer::framesInFlight, graphicsPipeline->getDescriptorSetLayout());
-        vk::DescriptorSetAllocateInfo        allocInfo{ .descriptorPool = descriptorPool,
-                                                       .descriptorSetCount = static_cast<uint32_t>(layouts.size()),
-                                                       .pSetLayouts = layouts.data() };
-        descriptorSets = vk::raii::DescriptorSets(gpu.Logic(), allocInfo);
-
-        for (size_t i = 0; i < Renderer::framesInFlight; i++)
+        descriptorSets.emplace(gpu.createDescriptorSets(*graphicsPipeline, Renderer::framesInFlight));
+        for (uint32_t frame = 0; frame < Renderer::framesInFlight; ++frame)
         {
-            vk::DescriptorBufferInfo bufferInfo{ .buffer = uniformBuffers[i].getBuffer(), .offset = 0, .range = sizeof(UniformBufferObject) };
-            vk::DescriptorImageInfo imageInfo{ .sampler = texture->GetSampler(),
-                                              .imageView = texture->GetImageView(),
-                                              .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal };
-            std::array<vk::WriteDescriptorSet, 2> descriptorWrites{ {{.dstSet = descriptorSets[i],
-                                                                     .dstBinding = 0,
-                                                                     .dstArrayElement = 0,
-                                                                     .descriptorCount = 1,
-                                                                     .descriptorType = vk::DescriptorType::eUniformBuffer,
-                                                                     .pBufferInfo = &bufferInfo},
-                                                                    {.dstSet = descriptorSets[i],
-                                                                     .dstBinding = 1,
-                                                                     .dstArrayElement = 0,
-                                                                     .descriptorCount = 1,
-                                                                     .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-                                                                     .pImageInfo = &imageInfo}} };
-            gpu.Logic().updateDescriptorSets(descriptorWrites, {});
-
+            descriptorSets->setUniformBuffer(frame, transformBinding, uniformBuffers[frame], sizeof(UniformBufferObject));
+            descriptorSets->setTextureSampler(frame, textureBinding, *texture);
         }
     }
 
@@ -400,7 +371,6 @@ private:
         loadTexture();
         loadModel();
         createUniformBuffers();
-        createDescriptorPool();
         createDescriptorSets();
     }
 
@@ -443,7 +413,7 @@ private:
         createSwapChainResources();
         if (swapChain->getSwapChainSurfaceFormat().format != previousColorFormat)
         {
-            descriptorSets.clear();
+            descriptorSets.reset();
             createGraphicsPipeline();
             createDescriptorSets();
         }
@@ -474,8 +444,7 @@ private:
     std::vector<Buffer> uniformBuffers;
     std::vector<void*> uniformBuffersMapped;
 
-    vk::raii::DescriptorPool descriptorPool = nullptr;
-    std::vector<vk::raii::DescriptorSet> descriptorSets;
+    std::optional<DescriptorSets> descriptorSets;
 
     //Depth 
     vk::Format depthFormat = vk::Format::eUndefined;

@@ -40,7 +40,7 @@ add_slang_shader_target(VulKitShaders
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/slang.spv"
 )
 
-add_executable(VulKit main.cpp GraphicsPipeline.cpp Renderer.cpp SwapChain.cpp VulkanDevice.cpp Window.cpp)
+add_executable(VulKit main.cpp DescriptorSets.cpp GraphicsPipeline.cpp Renderer.cpp SwapChain.cpp VulkanDevice.cpp Window.cpp)
 add_dependencies(VulKit VulKitShaders)
 target_compile_features(VulKit PRIVATE cxx_std_20)
 target_include_directories(VulKit PRIVATE "${STB_INCLUDE_DIR}" "${TINYOBJLOADER_INCLUDE_DIR}")

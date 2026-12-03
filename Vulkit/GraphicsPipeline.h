@@ -1,7 +1,10 @@
 #pragma once
 #include "VulkanCommon.h"
+#include <cstdint>
 #include <span>
+#include <vector>
 
+class DescriptorSets;
 class Device;
 class Shader;
 
@@ -25,11 +28,20 @@ public:
     vk::DescriptorSetLayout getDescriptorSetLayout() const { return *descriptorSetLayout; }
 
 private:
+    friend class DescriptorSets;
     friend class Device;
 
-    GraphicsPipeline(vk::raii::DescriptorSetLayout&& descriptorSetLayout,
-        vk::raii::PipelineLayout&& layout, vk::raii::Pipeline&& pipeline);
+    struct DescriptorBinding {
+        std::uint32_t binding;
+        vk::DescriptorType type;
+        std::uint32_t count;
+    };
 
+    GraphicsPipeline(vk::raii::DescriptorSetLayout&& descriptorSetLayout,
+        vk::raii::PipelineLayout&& layout, vk::raii::Pipeline&& pipeline,
+        std::span<const vk::DescriptorSetLayoutBinding> bindings);
+
+    std::vector<DescriptorBinding> descriptorBindings;
     vk::raii::DescriptorSetLayout descriptorSetLayout;
     vk::raii::PipelineLayout layout;
     vk::raii::Pipeline pipeline;

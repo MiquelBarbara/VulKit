@@ -162,6 +162,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="DescriptorSets.cpp" />
     <ClCompile Include="GraphicsPipeline.cpp" />
     <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="SwapChain.cpp" />
@@ -175,6 +176,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Buffer.h" />
+    <ClInclude Include="DescriptorSets.h" />
     <ClInclude Include="GraphicsPipeline.h" />
     <ClInclude Include="GameObject.h" />
     <ClInclude Include="Image.h" />

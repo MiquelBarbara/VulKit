@@ -7,6 +7,7 @@
 #include <span>
 
 class Buffer;
+class DescriptorSets;
 class GraphicsPipeline;
 struct GraphicsPipelineCreateInfo;
 class Mesh;
@@ -32,6 +33,7 @@ public:
     Mesh createMesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices) const;
     Shader createShader(std::span<const uint32_t> spirv) const;
     GraphicsPipeline createGraphicsPipeline(const GraphicsPipelineCreateInfo& info) const;
+    DescriptorSets createDescriptorSets(const GraphicsPipeline& pipeline, std::uint32_t frameCount) const;
     Texture createTexture(std::span<const std::byte> rgbaPixels, uint32_t width, uint32_t height) const;
     Texture createColorTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const;
     Texture createDepthTexture(vk::Extent2D extent, vk::Format format, vk::SampleCountFlagBits samples) const;

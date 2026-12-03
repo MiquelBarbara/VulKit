@@ -5,11 +5,17 @@
 #include <utility>
 
 GraphicsPipeline::GraphicsPipeline(vk::raii::DescriptorSetLayout&& descriptorSetLayout,
-    vk::raii::PipelineLayout&& layout, vk::raii::Pipeline&& pipeline)
+    vk::raii::PipelineLayout&& layout, vk::raii::Pipeline&& pipeline,
+    std::span<const vk::DescriptorSetLayoutBinding> bindings)
     : descriptorSetLayout(std::move(descriptorSetLayout)),
       layout(std::move(layout)),
       pipeline(std::move(pipeline))
 {
+    descriptorBindings.reserve(bindings.size());
+    for (const auto& binding : bindings)
+    {
+        descriptorBindings.push_back({binding.binding, binding.descriptorType, binding.descriptorCount});
+    }
 }
 
 GraphicsPipeline Device::createGraphicsPipeline(const GraphicsPipelineCreateInfo& info) const
@@ -100,5 +106,5 @@ GraphicsPipeline Device::createGraphicsPipeline(const GraphicsPipelineCreateInfo
     };
 
     vk::raii::Pipeline pipeline(device, nullptr, pipelineInfo.get<vk::GraphicsPipelineCreateInfo>());
-    return GraphicsPipeline(std::move(descriptorSetLayout), std::move(layout), std::move(pipeline));
+    return GraphicsPipeline(std::move(descriptorSetLayout), std::move(layout), std::move(pipeline), info.descriptorBindings);
 }
