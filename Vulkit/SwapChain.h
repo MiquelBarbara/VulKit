@@ -13,6 +13,10 @@ public:
     vk::Extent2D getSwapChainExtent() const { return extent; }
     vk::SurfaceFormatKHR getSwapChainSurfaceFormat() const { return surfaceFormat; }
     std::span<const Texture> getTextures() const { return textures; }
+    const vk::raii::Semaphore& getRenderFinishedSemaphore(std::uint32_t imageIndex) const
+    {
+        return renderFinishedSemaphores[imageIndex];
+    }
 
 private:
     void createSwapChain(vk::Extent2D framebufferExtent);
@@ -28,4 +32,5 @@ private:
     vk::Extent2D extent;
     vk::SurfaceFormatKHR surfaceFormat;
     std::vector<Texture> textures;
+    std::vector<vk::raii::Semaphore> renderFinishedSemaphores;
 };

@@ -8,9 +8,11 @@ SwapChain::SwapChain(Device& gpu, vk::Extent2D framebufferExtent) : gpu(gpu) {
 
     const auto images = swapChain.getImages();
     textures.reserve(images.size());
+    renderFinishedSemaphores.reserve(images.size());
     for (vk::Image image : images)
     {
         textures.emplace_back(image, gpu.createImageView(image, surfaceFormat.format, vk::ImageAspectFlagBits::eColor, 1));
+        renderFinishedSemaphores.emplace_back(gpu.Logic(), vk::SemaphoreCreateInfo{});
     }
 }
 

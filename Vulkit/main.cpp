@@ -1,3 +1,4 @@
+#include "Renderer.h"
 #include "VulkanDevice.h"
 #include "SwapChain.h"
 #include "Window.h"
@@ -15,8 +16,6 @@
 
 #define TINYOBJLOADER_IMPLEMENTATION
 #include <tiny_obj_loader.h>
-
-constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
 constexpr int WIDTH = 800;
 constexpr int HEIGHT = 600;
@@ -87,17 +86,9 @@ private:
 
     void createSwapChainResources()
     {
-        assert(renderFinishedSemaphores.empty());
-
         const auto framebufferSize = m_window.getFramebufferSize();
         swapChain.emplace(gpu, vk::Extent2D{framebufferSize.width, framebufferSize.height});
         m_window.consumeFramebufferResize();
-        const auto imageCount = swapChain->getTextures().size();
-        renderFinishedSemaphores.reserve(imageCount);
-        for (size_t i = 0; i < imageCount; ++i)
-        {
-            renderFinishedSemaphores.emplace_back(gpu.Logic(), vk::SemaphoreCreateInfo());
-        }
     }
 
     [[nodiscard]] vk::raii::ShaderModule createShaderModule(const std::vector<char>& code) const
@@ -178,19 +169,8 @@ private:
 
     }
 
-    void createCommandPool()
-    {
-        vk::CommandPoolCreateInfo poolInfo{ .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer, .queueFamilyIndex = gpu.QueueFamilyIndex() };
-        commandPool = vk::raii::CommandPool(gpu.Logic(), poolInfo);
-    }
-
-    void createCommandBuffers()
-    {
-        vk::CommandBufferAllocateInfo allocInfo{ .commandPool = commandPool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = MAX_FRAMES_IN_FLIGHT };
-        commandBuffers = vk::raii::CommandBuffers(gpu.Logic(), allocInfo);
-    }
-
-    void transition_image_layout(
+    static void transition_image_layout(
+        const vk::raii::CommandBuffer& commandBuffer,
         vk::Image image,
         vk::ImageLayout         old_layout,
         vk::ImageLayout         new_layout,
@@ -221,30 +201,16 @@ private:
             .imageMemoryBarrierCount = 1,
             .pImageMemoryBarriers = &barrier };
 
-        auto& commandBuffer = commandBuffers[frameIndex];
         commandBuffer.pipelineBarrier2(dependency_info);
     }
 
-    void recordCommandBuffer(uint32_t imageIndex)
+    void recordScene(const Renderer::Frame& frame)
     {
-        const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
-        const Texture& swapChainTexture = swapChain->getTextures()[imageIndex];
-        auto& commandBuffer = commandBuffers[frameIndex];
-        commandBuffer.begin({});
-
-        // Before starting rendering, transition the swapchain image to vk::ImageLayout::eColorAttachmentOptimal
-        transition_image_layout(
-            swapChainTexture.GetImage(),
-            vk::ImageLayout::eUndefined,
-            vk::ImageLayout::eColorAttachmentOptimal,
-            {},                                                        // srcAccessMask (no need to wait for previous operations)
-            vk::AccessFlagBits2::eColorAttachmentWrite,                // dstAccessMask
-            vk::PipelineStageFlagBits2::eColorAttachmentOutput,        // srcStage
-            vk::PipelineStageFlagBits2::eColorAttachmentOutput,         // dstStage
-            vk::ImageAspectFlagBits::eColor
-        );
+        const auto& commandBuffer = frame.commandBuffer;
+        const auto swapChainExtent = frame.extent;
 
         transition_image_layout(
+            commandBuffer,
             depthTexture->GetImage(),
             vk::ImageLayout::eUndefined,
             vk::ImageLayout::eDepthAttachmentOptimal,
@@ -256,6 +222,7 @@ private:
 
         // Transition the multisampled color image to vk::ImageLayout::eColorAttachmentOptimal
         transition_image_layout(
+            commandBuffer,
             colorTexture->GetImage(),
             vk::ImageLayout::eUndefined,
             vk::ImageLayout::eColorAttachmentOptimal,
@@ -273,7 +240,7 @@ private:
             .imageView = colorTexture->GetImageView(),
             .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
             .resolveMode = vk::ResolveModeFlagBits::eAverage,
-            .resolveImageView = swapChainTexture.GetImageView(),
+            .resolveImageView = frame.swapChainImageView,
             .resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal,
             .loadOp = vk::AttachmentLoadOp::eClear,
             .storeOp = vk::AttachmentStoreOp::eStore,
@@ -301,36 +268,11 @@ private:
 
         commandBuffer.bindVertexBuffers(0, mesh->getVertexBuffer(), { 0 });
         commandBuffer.bindIndexBuffer(mesh->getIndexBuffer(), 0, mesh->getIndexType());
-        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout, 0, *descriptorSets[frameIndex], nullptr);
+        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout, 0, *descriptorSets[frame.frameIndex], nullptr);
 
         commandBuffer.drawIndexed(mesh->getIndexCount(), 1, 0, 0, 0);
 
         commandBuffer.endRendering();
-
-        // After rendering, transition the swapchain image to vk::ImageLayout::ePresentSrcKHR
-        transition_image_layout(
-            swapChainTexture.GetImage(),
-            vk::ImageLayout::eColorAttachmentOptimal,
-            vk::ImageLayout::ePresentSrcKHR,
-            vk::AccessFlagBits2::eColorAttachmentWrite,             // srcAccessMask
-            {},                                                     // dstAccessMask
-            vk::PipelineStageFlagBits2::eColorAttachmentOutput,     // srcStage
-            vk::PipelineStageFlagBits2::eBottomOfPipe,              // dstStage
-			vk::ImageAspectFlagBits::eColor
-        );
-
-        commandBuffer.end();
-    }
-
-    void createFrameSyncObjects()
-    {
-        assert(presentCompleteSemaphores.empty() && inFlightFences.empty());
-
-        for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
-        {
-            presentCompleteSemaphores.emplace_back(gpu.Logic(), vk::SemaphoreCreateInfo());
-            inFlightFences.emplace_back(gpu.Logic(), vk::FenceCreateInfo{ .flags = vk::FenceCreateFlagBits::eSignaled });
-        }
     }
 
     void createDescriptorSetLayout() {
@@ -345,7 +287,7 @@ private:
     void createUniformBuffers()
     {
         constexpr vk::DeviceSize bufferSize = sizeof(UniformBufferObject);
-        for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+        for (size_t i = 0; i < Renderer::framesInFlight; i++)
         {
             auto& buffer = uniformBuffers.emplace_back(gpu, bufferSize, vk::BufferUsageFlagBits::eUniformBuffer,
                 vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
@@ -355,10 +297,10 @@ private:
 
     void createDescriptorPool()
     {
-        std::array<vk::DescriptorPoolSize, 2> poolSize{ {{.type = vk::DescriptorType::eUniformBuffer, .descriptorCount = MAX_FRAMES_IN_FLIGHT},
-                                                 {.type = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = MAX_FRAMES_IN_FLIGHT}} };
+        std::array<vk::DescriptorPoolSize, 2> poolSize{ {{.type = vk::DescriptorType::eUniformBuffer, .descriptorCount = Renderer::framesInFlight},
+                                                 {.type = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = Renderer::framesInFlight}} };
         vk::DescriptorPoolCreateInfo          poolInfo{.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
-                                                       .maxSets = MAX_FRAMES_IN_FLIGHT,
+                                                       .maxSets = Renderer::framesInFlight,
                                                        .poolSizeCount = static_cast<uint32_t>(poolSize.size()),
                                                        .pPoolSizes = poolSize.data() };
         descriptorPool = vk::raii::DescriptorPool(gpu.Logic(), poolInfo);
@@ -366,13 +308,13 @@ private:
 
     void createDescriptorSets()
     {
-        std::vector<vk::DescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, *descriptorSetLayout);
+        std::vector<vk::DescriptorSetLayout> layouts(Renderer::framesInFlight, *descriptorSetLayout);
         vk::DescriptorSetAllocateInfo        allocInfo{ .descriptorPool = descriptorPool,
                                                        .descriptorSetCount = static_cast<uint32_t>(layouts.size()),
                                                        .pSetLayouts = layouts.data() };
         descriptorSets = vk::raii::DescriptorSets(gpu.Logic(), allocInfo);
 
-        for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+        for (size_t i = 0; i < Renderer::framesInFlight; i++)
         {
             vk::DescriptorBufferInfo bufferInfo{ .buffer = uniformBuffers[i].getBuffer(), .offset = 0, .range = sizeof(UniformBufferObject) };
             vk::DescriptorImageInfo imageInfo{ .sampler = texture->GetSampler(),
@@ -499,7 +441,6 @@ private:
         createDescriptorSetLayout();
         depthFormat = findDepthFormat();
         createGraphicsPipeline();
-        createCommandPool();
         createColorResources();
         createDepthResources();
         loadTexture();
@@ -507,15 +448,12 @@ private:
         createUniformBuffers();
         createDescriptorPool();
         createDescriptorSets();
-        createCommandBuffers();
-        createFrameSyncObjects();
     }
 
-    void updateUniformBuffer(uint32_t currentImage)
+    void updateUniformBuffer(uint32_t frameIndex, vk::Extent2D swapChainExtent)
     {
         static auto startTime = std::chrono::high_resolution_clock::now();
 
-        const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
         auto currentTime = std::chrono::high_resolution_clock::now();
         float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
         
@@ -524,68 +462,19 @@ private:
         ubo.view = lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
         ubo.proj = glm::perspective(glm::radians(45.0f), static_cast<float>(swapChainExtent.width) / static_cast<float>(swapChainExtent.height), 0.1f, 10.0f);
 
-        memcpy(uniformBuffersMapped[currentImage], &ubo, sizeof(ubo));
+        memcpy(uniformBuffersMapped[frameIndex], &ubo, sizeof(ubo));
     }
 
-    void drawFrame() {
-        auto fenceResult = gpu.Logic().waitForFences(*inFlightFences[frameIndex], vk::True, UINT64_MAX);
-        if (fenceResult != vk::Result::eSuccess)
-        {
-            throw std::runtime_error("failed to wait for fence!");
-        }
+    void drawFrame()
+    {
+        const auto result = renderer.drawFrame(*swapChain, [this](const Renderer::Frame& frame) {
+            updateUniformBuffer(frame.frameIndex, frame.extent);
+            recordScene(frame);
+        });
 
-        const auto& swapChainHandle = swapChain->getSwapChain();
-        auto [result, imageIndex] = swapChainHandle.acquireNextImage(UINT64_MAX, *presentCompleteSemaphores[frameIndex], nullptr);
-
-        if (result == vk::Result::eErrorOutOfDateKHR)
+        if (result == Renderer::FrameResult::RecreateSwapChain || m_window.consumeFramebufferResize())
         {
             recreateSwapChain();
-            return;
-        }
-        if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR)
-        {
-            assert(result == vk::Result::eTimeout || result == vk::Result::eNotReady);
-            throw std::runtime_error("failed to acquire swap chain image!");
-        }
-
-        // Only reset the fence if we are submitting work
-        gpu.Logic().resetFences(*inFlightFences[frameIndex]);
-
-        commandBuffers[frameIndex].reset();
-
-        updateUniformBuffer(frameIndex);
-
-        recordCommandBuffer(imageIndex);
-
-        vk::PipelineStageFlags waitDestinationStageMask(vk::PipelineStageFlagBits::eColorAttachmentOutput);
-        const vk::SubmitInfo   submitInfo{ .waitSemaphoreCount = 1,
-                                          .pWaitSemaphores = &*presentCompleteSemaphores[frameIndex],
-                                          .pWaitDstStageMask = &waitDestinationStageMask,
-                                          .commandBufferCount = 1,
-                                          .pCommandBuffers = &*commandBuffers[frameIndex],
-                                          .signalSemaphoreCount = 1,
-                                          .pSignalSemaphores = &*renderFinishedSemaphores[imageIndex] };
-
-
-
-        gpu.Queue().submit(submitInfo, *inFlightFences[frameIndex]);
-
-        frameIndex = (frameIndex + 1) % MAX_FRAMES_IN_FLIGHT;
-
-        const vk::PresentInfoKHR presentInfoKHR{.waitSemaphoreCount = 1,
-                                                .pWaitSemaphores = &*renderFinishedSemaphores[imageIndex],
-                                                .swapchainCount = 1,
-                                                .pSwapchains = &*swapChainHandle,
-                                                .pImageIndices = &imageIndex };
-        result = gpu.Queue().presentKHR(presentInfoKHR);
-        if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR || m_window.consumeFramebufferResize())
-        {
-            recreateSwapChain();
-        }
-        else
-        {
-            // There are no other success codes than eSuccess; on any error code, presentKHR already threw an exception.
-            assert(result == vk::Result::eSuccess);
         }
     }
 
@@ -596,7 +485,6 @@ private:
         }
 
         gpu.Logic().waitIdle();
-        renderFinishedSemaphores.clear();
         createSwapChainResources();
         createColorResources();
         createDepthResources();
@@ -621,15 +509,6 @@ private:
     vk::raii::PipelineLayout pipelineLayout = nullptr;
     vk::raii::Pipeline graphicsPipeline = nullptr;
 
-    vk::raii::CommandPool commandPool = nullptr;
-
-    std::vector<vk::raii::CommandBuffer> commandBuffers;
-
-    std::vector<vk::raii::Semaphore> presentCompleteSemaphores;
-    std::vector<vk::raii::Semaphore> renderFinishedSemaphores;
-    std::vector<vk::raii::Fence> inFlightFences;
-    uint32_t frameIndex = 0;
-
     std::optional<Mesh> mesh;
     std::optional<Texture> texture;
 
@@ -645,6 +524,7 @@ private:
 
     //Multisampling
     std::optional<Texture> colorTexture;
+    Renderer renderer{gpu};
 };
 
 int main()
