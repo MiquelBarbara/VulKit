@@ -102,6 +102,48 @@ Device::Device(const Window& window)
     uploadCommandPool = vk::raii::CommandPool(device, poolInfo);
 }
 
+vk::SampleCountFlagBits Device::getMaxUsableSampleCount() const
+{
+    const auto limits = physicalDevice.getProperties().limits;
+    const auto supported = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+    constexpr std::array sampleCounts{
+        vk::SampleCountFlagBits::e64, vk::SampleCountFlagBits::e32, vk::SampleCountFlagBits::e16,
+        vk::SampleCountFlagBits::e8, vk::SampleCountFlagBits::e4, vk::SampleCountFlagBits::e2
+    };
+    for (auto sampleCount : sampleCounts)
+    {
+        if (supported & sampleCount)
+        {
+            return sampleCount;
+        }
+    }
+    return vk::SampleCountFlagBits::e1;
+}
+
+vk::Format Device::findDepthFormat() const
+{
+    constexpr std::array candidates{
+        vk::Format::eD32Sfloat, vk::Format::eD32SfloatS8Uint, vk::Format::eD24UnormS8Uint
+    };
+    return findSupportedFormat(candidates, vk::ImageTiling::eOptimal,
+        vk::FormatFeatureFlagBits::eDepthStencilAttachment);
+}
+
+vk::Format Device::findSupportedFormat(std::span<const vk::Format> candidates, vk::ImageTiling tiling,
+    vk::FormatFeatureFlags features) const
+{
+    for (auto format : candidates)
+    {
+        const auto properties = physicalDevice.getFormatProperties(format);
+        if ((tiling == vk::ImageTiling::eLinear && (properties.linearTilingFeatures & features) == features) ||
+            (tiling == vk::ImageTiling::eOptimal && (properties.optimalTilingFeatures & features) == features))
+        {
+            return format;
+        }
+    }
+    throw std::runtime_error("failed to find supported format!");
+}
+
 void Device::submitOneTime(const std::function<void(vk::raii::CommandBuffer&)>& recordCommands) const
 {
     vk::CommandBufferAllocateInfo allocInfo{ .commandPool = *uploadCommandPool,

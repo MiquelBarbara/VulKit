@@ -81,21 +81,6 @@ public:
 
 private:
 
-    vk::SampleCountFlagBits getMaxUsableSampleCount()
-    {
-        vk::PhysicalDeviceProperties physicalDeviceProperties = gpu.Physical().getProperties();
-
-        vk::SampleCountFlags counts = physicalDeviceProperties.limits.framebufferColorSampleCounts & physicalDeviceProperties.limits.framebufferDepthSampleCounts;
-        if (counts & vk::SampleCountFlagBits::e64) { return vk::SampleCountFlagBits::e64; }
-        if (counts & vk::SampleCountFlagBits::e32) { return vk::SampleCountFlagBits::e32; }
-        if (counts & vk::SampleCountFlagBits::e16) { return vk::SampleCountFlagBits::e16; }
-        if (counts & vk::SampleCountFlagBits::e8) { return vk::SampleCountFlagBits::e8; }
-        if (counts & vk::SampleCountFlagBits::e4) { return vk::SampleCountFlagBits::e4; }
-        if (counts & vk::SampleCountFlagBits::e2) { return vk::SampleCountFlagBits::e2; }
-
-        return vk::SampleCountFlagBits::e1;
-    }
-
     void createSwapChainResources()
     {
         const auto framebufferSize = m_window.getFramebufferSize();
@@ -188,25 +173,6 @@ private:
         texture.emplace(gpu.createTexture(std::as_bytes(std::span(pixels.get(), byteCount)), width, height));
     }
 
-    vk::Format findSupportedFormat(const std::vector<vk::Format>& candidates, vk::ImageTiling tiling, vk::FormatFeatureFlags features)
-    {
-        for (const auto format : candidates) {
-            vk::FormatProperties props = gpu.Physical().getFormatProperties(format);
-
-            if (((tiling == vk::ImageTiling::eLinear) && ((props.linearTilingFeatures & features) == features)) ||
-                ((tiling == vk::ImageTiling::eOptimal) && ((props.optimalTilingFeatures & features) == features)))
-            {
-                return format;
-            }
-        }
-        throw std::runtime_error("failed to find supported format!");
-    }
-
-    vk::Format findDepthFormat()
-    {
-        return findSupportedFormat({ vk::Format::eD32Sfloat, vk::Format::eD32SfloatS8Uint, vk::Format::eD24UnormS8Uint }, vk::ImageTiling::eOptimal,vk::FormatFeatureFlagBits::eDepthStencilAttachment);
-    }
-
     void createColorResources()
     {
         const vk::Extent2D swapChainExtent = swapChain->getSwapChainExtent();
@@ -269,9 +235,9 @@ private:
 	}
 
     void initVulkan() {
-        msaaSamples = getMaxUsableSampleCount();
+        msaaSamples = gpu.getMaxUsableSampleCount();
         createSwapChainResources();
-        depthFormat = findDepthFormat();
+        depthFormat = gpu.findDepthFormat();
         createGraphicsPipeline();
         createColorResources();
         createDepthResources();
