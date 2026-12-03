@@ -1,8 +1,20 @@
 #include "Renderer.h"
+#include "RenderPass.h"
 #include "SwapChain.h"
 #include "VulkanDevice.h"
 #include <limits>
 #include <stdexcept>
+
+Renderer::Frame::Frame(const vk::raii::CommandBuffer& commandBuffer, vk::ImageView swapChainImageView,
+    vk::Extent2D extent, std::uint32_t frameIndex)
+    : swapChainImageView(swapChainImageView), extent(extent), frameIndex(frameIndex), commandBuffer(commandBuffer)
+{
+}
+
+RenderPass Renderer::Frame::beginRenderPass(const RenderPassInfo& info) const
+{
+    return RenderPass(commandBuffer, extent, frameIndex, info);
+}
 
 Renderer::Renderer(const Device& device) : device(device)
 {

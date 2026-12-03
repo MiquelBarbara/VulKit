@@ -5,6 +5,8 @@
 #include <vector>
 
 class Device;
+class RenderPass;
+struct RenderPassInfo;
 class SwapChain;
 
 class Renderer {
@@ -12,10 +14,19 @@ public:
     static constexpr std::uint32_t framesInFlight = 2;
 
     struct Frame {
-        const vk::raii::CommandBuffer& commandBuffer;
         vk::ImageView swapChainImageView;
         vk::Extent2D extent;
         std::uint32_t frameIndex;
+
+        [[nodiscard]] RenderPass beginRenderPass(const RenderPassInfo& info) const;
+
+    private:
+        friend class Renderer;
+
+        Frame(const vk::raii::CommandBuffer& commandBuffer, vk::ImageView swapChainImageView,
+            vk::Extent2D extent, std::uint32_t frameIndex);
+
+        const vk::raii::CommandBuffer& commandBuffer;
     };
 
     enum class FrameResult {
